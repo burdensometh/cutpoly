@@ -1,0 +1,11 @@
+{
+  "operation": "union",
+  "subject": {
+    "fill_rule": "even_odd",
+    "rings": [[[0, 0], [6, 6], [0, 6], [6, 0]]]
+  },
+  "clip": {
+    "fill_rule": "even_odd",
+    "rings": []
+  }
+}
