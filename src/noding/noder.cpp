@@ -107,9 +107,10 @@ PairIntersection intersect(const SourceSegment& first,
 }
 
 void validateRing(const IntRing& ring, const char* layer_name,
-                  std::size_t ring_index) {
+                  std::size_t block_index, std::size_t ring_index) {
   if (ring.size() < 3) {
-    throw std::invalid_argument(std::string(layer_name) + " ring " +
+    throw std::invalid_argument(std::string(layer_name) + " block " +
+                                std::to_string(block_index) + " ring " +
                                 std::to_string(ring_index) +
                                 " has fewer than three vertices");
   }
@@ -125,7 +126,8 @@ void validateRing(const IntRing& ring, const char* layer_name,
     if (first) ++distinct;
   }
   if (distinct < 3) {
-    throw std::invalid_argument(std::string(layer_name) + " ring " +
+    throw std::invalid_argument(std::string(layer_name) + " block " +
+                                std::to_string(block_index) + " ring " +
                                 std::to_string(ring_index) +
                                 " has fewer than three distinct vertices");
   }
@@ -133,15 +135,21 @@ void validateRing(const IntRing& ring, const char* layer_name,
 
 void appendLayer(const Layer& layer, std::size_t layer_index,
                  std::vector<SourceSegment>* segments) {
-  for (std::size_t ring_index = 0; ring_index < layer.rings.size(); ++ring_index) {
-    const auto& ring = layer.rings[ring_index];
-    validateRing(ring, layer_index == 0 ? "subject" : "clip", ring_index);
-    for (std::size_t edge = 0; edge < ring.size(); ++edge) {
-      const IntPoint a = ring[edge];
-      const IntPoint b = ring[(edge + 1) % ring.size()];
-      if (a == b) continue;
-      segments->push_back(
-          {a, b, layer_index, ring_index, edge, segments->size()});
+  const char* name = layer_index == 0 ? "subject" : "clip";
+  for (std::size_t block_index = 0; block_index < layer.blocks.size();
+       ++block_index) {
+    const auto& block = layer.blocks[block_index];
+    for (std::size_t ring_index = 0; ring_index < block.rings.size();
+         ++ring_index) {
+      const auto& ring = block.rings[ring_index];
+      validateRing(ring, name, block_index, ring_index);
+      for (std::size_t edge = 0; edge < ring.size(); ++edge) {
+        const IntPoint a = ring[edge];
+        const IntPoint b = ring[(edge + 1) % ring.size()];
+        if (a == b) continue;
+        segments->push_back(
+            {a, b, layer_index, block_index, ring_index, edge, segments->size()});
+      }
     }
   }
 }
@@ -164,8 +172,10 @@ NodingResult node(const Request& request) {
     for (std::size_t j = i + 1; j < result.sources.size(); ++j) {
       const auto& first = result.sources[i];
       const auto& second = result.sources[j];
-      if (first.layer == second.layer && first.ring == second.ring) {
+      if (first.layer == second.layer && first.block == second.block &&
+          first.ring == second.ring) {
         const auto ring_size = (first.layer == 0 ? request.subject : request.clip)
+                                   .blocks[first.block]
                                    .rings[first.ring]
                                    .size();
         const auto distance = first.edge > second.edge ? first.edge - second.edge

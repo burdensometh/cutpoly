@@ -19,7 +19,11 @@ void check(bool condition, const std::string& message) {
 
 cutpoly::Layer layer(std::initializer_list<cutpoly::IntRing> rings,
                      cutpoly::FillRule fill = cutpoly::FillRule::EvenOdd) {
-  return {std::vector<cutpoly::IntRing>(rings), fill};
+  return cutpoly::Layer::single(std::vector<cutpoly::IntRing>(rings), fill);
+}
+
+cutpoly::Layer blocks(std::initializer_list<cutpoly::Block> items) {
+  return cutpoly::Layer{std::vector<cutpoly::Block>(items)};
 }
 
 long double area(const cutpoly::Result& result) {
@@ -157,6 +161,180 @@ void invalidInput() {
   check(rejected, "fractional JSON input coordinate is rejected");
 }
 
+cutpoly::Layer holeCoveredBySibling() {
+  // Block 0: 12x12 square with a 4x4 central hole (even-odd, two rings).
+  // Block 1: 4x4 square exactly filling that hole (even-odd, one ring).
+  return blocks({
+      cutpoly::Block{{
+                         {{0, 0}, {12, 0}, {12, 12}, {0, 12}},
+                         {{4, 4}, {8, 4}, {8, 8}, {4, 8}},
+                     },
+                     cutpoly::FillRule::EvenOdd},
+      cutpoly::Block{{
+                         {{4, 4}, {8, 4}, {8, 8}, {4, 8}},
+                     },
+                     cutpoly::FillRule::EvenOdd},
+  });
+}
+
+void multiBlockUnionCoverage() {
+  cutpoly::Engine engine;
+  cutpoly::Request request{holeCoveredBySibling(), layer({}),
+                           cutpoly::Operation::Union};
+  const auto result = engine.overlay(request);
+  check(std::fabs(area(result) - 144.0L) < 1e-12L,
+        "hole covered by a sibling block is not subtracted from the layer");
+  check(result.rings.size() == 1, "covered hole leaves a single shell");
+  check(engine.verify(request, result, 24).ok, "multi-block union verifies");
+
+  const cutpoly::Request single_block{
+      layer({{{0, 0}, {12, 0}, {12, 12}, {0, 12}},
+             {{4, 4}, {8, 4}, {8, 8}, {4, 8}}}),
+      layer({}), cutpoly::Operation::Union};
+  const auto single_result = engine.overlay(single_block);
+  check(std::fabs(area(single_result) - 128.0L) < 1e-12L,
+        "same rings in one block still subtract the hole");
+}
+
+void multiBlockBoolean() {
+  cutpoly::Engine engine;
+  cutpoly::Request request{
+      holeCoveredBySibling(),
+      layer({{{6, -6}, {18, -6}, {18, 18}, {6, 18}}}),
+      cutpoly::Operation::Intersection};
+  const auto result = engine.overlay(request);
+  check(std::fabs(area(result) - 72.0L) < 1e-12L,
+        "boolean op uses the union coverage of a multi-block layer");
+  check(engine.verify(request, result, 24).ok, "multi-block intersection verifies");
+}
+
+void mixedBlockRules() {
+  cutpoly::Engine engine;
+  // Each ring winds twice around its square: non_zero keeps it covered
+  // (winding 2) while even_odd cancels it (parity 0).
+  const cutpoly::IntRing wound{
+      {0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}, {10, 0}, {10, 10}, {0, 10}};
+  const cutpoly::IntRing wound_far{
+      {20, 0}, {30, 0}, {30, 10}, {20, 10}, {20, 0}, {30, 0}, {30, 10}, {20, 10}};
+  cutpoly::Request request{
+      blocks({
+          cutpoly::Block{{wound}, cutpoly::FillRule::NonZero},
+          cutpoly::Block{{wound_far}, cutpoly::FillRule::EvenOdd},
+      }),
+      layer({}), cutpoly::Operation::Union};
+  const auto result = engine.overlay(request);
+  check(std::fabs(area(result) - 100.0L) < 1e-12L,
+        "each block applies its own fill rule");
+  check(engine.verify(request, result, 24).ok, "mixed-rule union verifies");
+  check(engine.inspect(request, 5, 5).subject_inside,
+        "non_zero block keeps double-wound coverage");
+  check(!engine.inspect(request, 25, 5).subject_inside,
+        "even_odd block cancels double-wound coverage");
+}
+
+void inspectEdgeKinds() {
+  cutpoly::Engine engine;
+  const cutpoly::Request request{holeCoveredBySibling(), layer({}),
+                                 cutpoly::Operation::Union};
+
+  auto location = engine.inspect(request, 6, 4);
+  check(!location.on_subject_boundary && location.on_subject_internal_edge,
+        "edge covered by a sibling block is an internal edge");
+
+  location = engine.inspect(request, 0, 6);
+  check(location.on_subject_boundary && !location.on_subject_internal_edge,
+        "outer edge of the union is a true boundary");
+
+  location = engine.inspect(request, 6, 6);
+  check(location.subject_inside && !location.on_subject_boundary &&
+            !location.on_subject_internal_edge,
+        "interior point sits on no edge");
+
+  location = engine.inspect(request, 20, 20);
+  check(!location.subject_inside && !location.on_subject_boundary &&
+            !location.on_subject_internal_edge,
+        "exterior point sits on no edge");
+
+  const cutpoly::Request single_block{
+      layer({{{0, 0}, {12, 0}, {12, 12}, {0, 12}},
+             {{4, 4}, {8, 4}, {8, 8}, {4, 8}}}),
+      layer({}), cutpoly::Operation::Union};
+  location = engine.inspect(single_block, 6, 4);
+  check(location.on_subject_boundary && !location.on_subject_internal_edge,
+        "uncovered hole edge stays a true boundary in a single block");
+}
+
+void blockProtocol() {
+  cutpoly::Engine engine;
+  const cutpoly::IntRing wound{
+      {0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}, {10, 0}, {10, 10}, {0, 10}};
+  const cutpoly::Request request{
+      blocks({
+          cutpoly::Block{{wound}, cutpoly::FillRule::NonZero},
+          cutpoly::Block{{{{20, 0}, {30, 0}, {30, 10}, {20, 10}}},
+                         cutpoly::FillRule::EvenOdd},
+      }),
+      layer({}), cutpoly::Operation::Union};
+  const auto result = engine.overlay(request);
+
+  const std::string json = cutpoly::requestToJson(request, false);
+  check(json.find("\"blocks\"") != std::string::npos,
+        "multi-block layer serializes with a blocks array");
+  const auto reparsed = cutpoly::requestFromJson(json);
+  check(cutpoly::requestToJson(reparsed, false) == json,
+        "blocks JSON roundtrips byte-identically");
+  check(engine.overlay(reparsed).digest == result.digest,
+        "mixed fill rules survive save and reopen");
+  check(engine.overlay(cutpoly::requestFromJson(
+            cutpoly::requestToJson(request, true)))
+            .digest == result.digest,
+        "pretty blocks JSON reopens with the same coverage");
+
+  const auto empty_blocks = cutpoly::requestFromJson(
+      R"({"operation":"union","subject":{"blocks":[]},"clip":{"fill_rule":"even_odd","rings":[]}})");
+  check(engine.overlay(empty_blocks).rings.empty(),
+        "empty blocks array is an empty layer");
+
+  const std::string result_json = cutpoly::resultToJson(result, false);
+  check(result_json.find("mixed(") != std::string::npos,
+        "result summary marks mixed fill rules");
+  check(result_json.find("subject_block_fills") != std::string::npos,
+        "result lists per-block fill rules");
+
+  const cutpoly::Request single_block{layer({{{0, 0}, {5, 0}, {5, 4}, {0, 4}}}),
+                                      layer({}), cutpoly::Operation::Union};
+  check(cutpoly::requestToJson(single_block, false).find("\"blocks\"") ==
+            std::string::npos,
+        "single-block layer keeps the legacy JSON shape");
+
+  const std::string legacy_json =
+      R"({"operation":"union","subject":{"fill_rule":"even_odd","rings":[[[0,0],[12,0],[12,12],[0,12]],[[4,4],[8,4],[8,8],[4,8]]]},"clip":{"fill_rule":"even_odd","rings":[]}})";
+  const cutpoly::Request direct{
+      layer({{{0, 0}, {12, 0}, {12, 12}, {0, 12}},
+             {{4, 4}, {8, 4}, {8, 8}, {4, 8}}}),
+      layer({}), cutpoly::Operation::Union};
+  check(engine.overlay(cutpoly::requestFromJson(legacy_json)).digest ==
+            engine.overlay(direct).digest,
+        "legacy single-block JSON reopens with the original coverage");
+
+  bool rejected = false;
+  try {
+    (void)cutpoly::requestFromJson(
+        R"({"operation":"union","subject":{"fill_rule":"even_odd","rings":[],"blocks":[]},"clip":{"fill_rule":"even_odd","rings":[]}})");
+  } catch (const std::invalid_argument&) {
+    rejected = true;
+  }
+  check(rejected, "layer mixing blocks with fill_rule/rings is rejected");
+
+  rejected = false;
+  try {
+    (void)cutpoly::writeLegacyV1(request);
+  } catch (const std::invalid_argument&) {
+    rejected = true;
+  }
+  check(rejected, "v1 writer rejects multi-block layers");
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +345,11 @@ int main() {
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();
+  multiBlockUnionCoverage();
+  multiBlockBoolean();
+  mixedBlockRules();
+  inspectEdgeKinds();
+  blockProtocol();
   if (failures != 0) {
     std::cerr << failures << " test assertions failed\n";
     return 1;

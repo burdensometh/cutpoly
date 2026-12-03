@@ -13,6 +13,7 @@ struct SourceSegment {
   IntPoint a;
   IntPoint b;
   std::size_t layer{};
+  std::size_t block{};
   std::size_t ring{};
   std::size_t edge{};
   std::size_t id{};
@@ -43,6 +44,13 @@ struct SelectionResult {
   std::vector<DirectedEdge> edges;
 };
 
+// How an exact point relates to the edges of a layer's union coverage.
+struct LayerEdgeClassification {
+  bool on_edge{false};
+  bool true_boundary{false};
+  bool internal_edge{false};
+};
+
 [[nodiscard]] int orientation(const IntPoint& a, const IntPoint& b,
                               const IntPoint& c);
 [[nodiscard]] bool pointOnSegment(const IntPoint& point, const IntPoint& a,
@@ -59,6 +67,9 @@ struct SelectionResult {
 [[nodiscard]] bool pointInResult(const std::vector<OutputRing>& rings,
                                  long double x, long double y,
                                  bool* boundary = nullptr);
+[[nodiscard]] LayerEdgeClassification classifyLayerEdgePoint(
+    const Layer& layer, const RationalPoint& point);
+[[nodiscard]] std::string fillSummary(const std::vector<FillRule>& fills);
 [[nodiscard]] bool booleanValue(Operation operation, bool subject, bool clip);
 [[nodiscard]] NodingResult node(const Request& request);
 [[nodiscard]] SelectionResult selectBoundary(const Request& request,

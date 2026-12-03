@@ -16,19 +16,21 @@ std::size_t gridDisagreements(const Request& request, const Result& result,
   const auto include = [&](const Layer& layer, long double* out_min_x,
                            long double* out_max_x, long double* out_min_y,
                            long double* out_max_y, bool* out_initialized) {
-    for (const auto& ring : layer.rings) {
-      for (const auto& point : ring) {
-        const long double x = static_cast<long double>(point.x);
-        const long double y = static_cast<long double>(point.y);
-        if (!*out_initialized) {
-          *out_min_x = *out_max_x = x;
-          *out_min_y = *out_max_y = y;
-          *out_initialized = true;
-        } else {
-          *out_min_x = std::min(*out_min_x, x);
-          *out_max_x = std::max(*out_max_x, x);
-          *out_min_y = std::min(*out_min_y, y);
-          *out_max_y = std::max(*out_max_y, y);
+    for (const auto& block : layer.blocks) {
+      for (const auto& ring : block.rings) {
+        for (const auto& point : ring) {
+          const long double x = static_cast<long double>(point.x);
+          const long double y = static_cast<long double>(point.y);
+          if (!*out_initialized) {
+            *out_min_x = *out_max_x = x;
+            *out_min_y = *out_max_y = y;
+            *out_initialized = true;
+          } else {
+            *out_min_x = std::min(*out_min_x, x);
+            *out_max_x = std::max(*out_max_x, x);
+            *out_min_y = std::min(*out_min_y, y);
+            *out_max_y = std::max(*out_max_y, y);
+          }
         }
       }
     }

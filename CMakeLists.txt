@@ -25,8 +25,8 @@ target_include_directories(cutpoly_lib PUBLIC include PRIVATE src)
 target_compile_options(cutpoly_lib PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
 if(CUTPOLY_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(cutpoly_lib PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(cutpoly_lib PRIVATE -fsanitize=address,undefined)
+  target_compile_options(cutpoly_lib PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(cutpoly_lib PUBLIC -fsanitize=address,undefined)
 endif()
 
 add_executable(cutpoly src/cli/main.cpp)

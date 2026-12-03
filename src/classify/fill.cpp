@@ -30,15 +30,13 @@ bool pointOnFloatingSegment(long double x, long double y, const IntPoint& a,
   return dot >= -tolerance && dot <= length_squared + tolerance;
 }
 
-}  // namespace
-
-bool pointInLayer(const Layer& layer, long double x, long double y,
-                  bool* boundary) {
+bool pointInBlockFloating(const Block& block, long double x, long double y,
+                          bool* boundary) {
   bool parity = false;
   int winding = 0;
   bool on_boundary = false;
 
-  for (const auto& ring : layer.rings) {
+  for (const auto& ring : block.rings) {
     if (ring.size() < 2) continue;
     for (std::size_t i = 0; i < ring.size(); ++i) {
       const auto& a = ring[i];
@@ -70,7 +68,7 @@ bool pointInLayer(const Layer& layer, long double x, long double y,
   }
 
   if (boundary != nullptr) *boundary = on_boundary;
-  switch (layer.fill_rule) {
+  switch (block.fill_rule) {
     case FillRule::EvenOdd:
       return parity;
     case FillRule::NonZero:
@@ -83,13 +81,30 @@ bool pointInLayer(const Layer& layer, long double x, long double y,
   return false;
 }
 
-bool pointInLayerExact(const Layer& layer, const RationalPoint& point,
+}  // namespace
+
+bool pointInLayer(const Layer& layer, long double x, long double y,
+                  bool* boundary) {
+  bool inside = false;
+  bool on_boundary = false;
+  for (const auto& block : layer.blocks) {
+    bool block_boundary = false;
+    if (pointInBlockFloating(block, x, y, &block_boundary)) inside = true;
+    on_boundary = on_boundary || block_boundary;
+  }
+  if (boundary != nullptr) *boundary = on_boundary;
+  return inside;
+}
+
+namespace {
+
+bool pointInBlockExact(const Block& block, const RationalPoint& point,
                        bool* boundary) {
   bool parity = false;
   int winding = 0;
   bool on_boundary = false;
 
-  for (const auto& ring : layer.rings) {
+  for (const auto& ring : block.rings) {
     if (ring.size() < 2) continue;
     for (std::size_t i = 0; i < ring.size(); ++i) {
       const auto& ia = ring[i];
@@ -115,7 +130,7 @@ bool pointInLayerExact(const Layer& layer, const RationalPoint& point,
   }
 
   if (boundary != nullptr) *boundary = on_boundary;
-  switch (layer.fill_rule) {
+  switch (block.fill_rule) {
     case FillRule::EvenOdd:
       return parity;
     case FillRule::NonZero:
@@ -126,6 +141,21 @@ bool pointInLayerExact(const Layer& layer, const RationalPoint& point,
       return winding < 0;
   }
   return false;
+}
+
+}  // namespace
+
+bool pointInLayerExact(const Layer& layer, const RationalPoint& point,
+                       bool* boundary) {
+  bool inside = false;
+  bool on_boundary = false;
+  for (const auto& block : layer.blocks) {
+    bool block_boundary = false;
+    if (pointInBlockExact(block, point, &block_boundary)) inside = true;
+    on_boundary = on_boundary || block_boundary;
+  }
+  if (boundary != nullptr) *boundary = on_boundary;
+  return inside;
 }
 
 bool pointInResult(const std::vector<OutputRing>& rings, long double x,
@@ -173,6 +203,73 @@ bool booleanValue(Operation operation, bool subject, bool clip) {
       return subject != clip;
   }
   return false;
+}
+
+LayerEdgeClassification classifyLayerEdgePoint(const Layer& layer,
+                                               const RationalPoint& point) {
+  LayerEdgeClassification result;
+  for (const auto& block : layer.blocks) {
+    for (const auto& ring : block.rings) {
+      if (ring.size() < 2) continue;
+      for (std::size_t i = 0; i < ring.size(); ++i) {
+        const auto& ia = ring[i];
+        const auto& ib = ring[(i + 1) % ring.size()];
+        const RationalPoint a{Rational(ia.x), Rational(ia.y)};
+        const RationalPoint b{Rational(ib.x), Rational(ib.y)};
+        if (!cross(a, b, point).isZero() || !pointOnSegment(point, a, b)) {
+          continue;
+        }
+        result.on_edge = true;
+        const Rational dx = b.x - a.x;
+        const Rational dy = b.y - a.y;
+        if (dx.isZero() && dy.isZero()) continue;
+        // Nudge the sample point into the edge interior: at a vertex the
+        // perpendicular offset would run exactly along an adjacent edge and
+        // never leave the boundary.
+        const Rational nudge(1, 1 << 20);
+        RationalPoint sample{point.x + dx * nudge, point.y + dy * nudge};
+        if (!pointOnSegment(sample, a, b)) {
+          sample = RationalPoint{point.x - dx * nudge, point.y - dy * nudge};
+        }
+        const Rational absolute_dx = dx.sign() < 0 ? -dx : dx;
+        const Rational absolute_dy = dy.sign() < 0 ? -dy : dy;
+        Rational divisor =
+            (absolute_dx + absolute_dy + Rational(1)) * Rational(1 << 20);
+        bool left = false;
+        bool right = false;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+          const RationalPoint left_point{sample.x - dy / divisor,
+                                         sample.y + dx / divisor};
+          const RationalPoint right_point{sample.x + dy / divisor,
+                                          sample.y - dx / divisor};
+          bool left_boundary = false;
+          bool right_boundary = false;
+          left = pointInLayerExact(layer, left_point, &left_boundary);
+          right = pointInLayerExact(layer, right_point, &right_boundary);
+          if (!left_boundary && !right_boundary) break;
+          divisor = divisor * Rational(2);
+        }
+        if (left != right) {
+          result.true_boundary = true;
+        } else if (left) {
+          result.internal_edge = true;
+        }
+      }
+    }
+  }
+  return result;
+}
+
+std::string fillSummary(const std::vector<FillRule>& fills) {
+  if (fills.empty()) return toString(FillRule::EvenOdd);
+  if (fills.size() == 1) return toString(fills.front());
+  std::string summary = "mixed(";
+  for (std::size_t i = 0; i < fills.size(); ++i) {
+    if (i != 0) summary += ",";
+    summary += toString(fills[i]);
+  }
+  summary += ")";
+  return summary;
 }
 
 }  // namespace cutpoly::internal

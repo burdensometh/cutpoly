@@ -1,0 +1,24 @@
+{
+  "operation": "union",
+  "subject": {
+    "blocks": [
+      {
+        "fill_rule": "even_odd",
+        "rings": [
+          [[0, 0], [12, 0], [12, 12], [0, 12]],
+          [[4, 4], [8, 4], [8, 8], [4, 8]]
+        ]
+      },
+      {
+        "fill_rule": "non_zero",
+        "rings": [
+          [[4, 4], [8, 4], [8, 8], [4, 8]]
+        ]
+      }
+    ]
+  },
+  "clip": {
+    "fill_rule": "even_odd",
+    "rings": []
+  }
+}

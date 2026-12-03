@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cutpoly {
@@ -21,9 +22,26 @@ enum class FillRule { EvenOdd, NonZero, Positive, Negative };
 enum class Operation { Union, Intersection, Difference, Xor };
 enum class ContactKind { ProperCrossing, EndpointTouch, TJunction, CollinearOverlap };
 
-struct Layer {
+// One independently imported region: its rings are classified by its own
+// fill rule, producing the block's coverage.
+struct Block {
   std::vector<IntRing> rings;
   FillRule fill_rule{FillRule::EvenOdd};
+};
+
+// A layer holds one or more independently imported blocks and covers the
+// union of their coverages: a hole inside one block never subtracts area
+// that another block already covers.
+struct Layer {
+  std::vector<Block> blocks;
+
+  // Convenience for the classic single-region layer.
+  [[nodiscard]] static Layer single(
+      std::vector<IntRing> rings, FillRule fill_rule = FillRule::EvenOdd) {
+    Layer layer;
+    layer.blocks.push_back(Block{std::move(rings), fill_rule});
+    return layer;
+  }
 };
 
 struct Request {
@@ -61,6 +79,8 @@ struct Result {
   Operation operation{Operation::Intersection};
   FillRule subject_fill{FillRule::EvenOdd};
   FillRule clip_fill{FillRule::EvenOdd};
+  std::vector<FillRule> subject_block_fills;
+  std::vector<FillRule> clip_block_fills;
   std::vector<OutputRing> rings;
   std::vector<Contact> contacts;
   std::vector<std::string> receipts;

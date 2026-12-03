@@ -37,8 +37,8 @@ Request readLegacyV1(const std::string& text) {
   }
   ++line_number;
   Request request;
-  request.subject.fill_rule = FillRule::EvenOdd;
-  request.clip.fill_rule = FillRule::EvenOdd;
+  request.subject.blocks.push_back({{}, FillRule::EvenOdd});
+  request.clip.blocks.push_back({{}, FillRule::EvenOdd});
   Layer* current = nullptr;
   while (std::getline(input, line)) {
     ++line_number;
@@ -60,7 +60,7 @@ Request readLegacyV1(const std::string& text) {
         ring.push_back({integer(fields[i], line_number),
                         integer(fields[i + 1], line_number)});
       }
-      current->rings.push_back(std::move(ring));
+      current->blocks.front().rings.push_back(std::move(ring));
     } else {
       throw std::invalid_argument("unknown v1 record at line " +
                                   std::to_string(line_number));
@@ -70,15 +70,22 @@ Request readLegacyV1(const std::string& text) {
 }
 
 std::string writeLegacyV1(const Request& request) {
-  if (request.subject.fill_rule != FillRule::EvenOdd ||
-      request.clip.fill_rule != FillRule::EvenOdd) {
-    throw std::invalid_argument("v1 can only represent even_odd fill rules");
+  const auto single_even_odd_block = [](const Layer& layer) {
+    return layer.blocks.empty() ||
+           (layer.blocks.size() == 1 &&
+            layer.blocks.front().fill_rule == FillRule::EvenOdd);
+  };
+  if (!single_even_odd_block(request.subject) ||
+      !single_even_odd_block(request.clip)) {
+    throw std::invalid_argument(
+        "v1 can only represent single-block even_odd layers");
   }
   std::ostringstream out;
   out << "CUTPOLY-V1\noperation " << toString(request.operation) << "\n";
   const auto write_layer = [&](const char* name, const Layer& layer) {
     out << "layer " << name << "\n";
-    for (const auto& ring : layer.rings) {
+    if (layer.blocks.empty()) return;
+    for (const auto& ring : layer.blocks.front().rings) {
       out << "ring";
       for (const auto& point : ring) out << " " << point.x << " " << point.y;
       out << "\n";

@@ -11,8 +11,15 @@ struct PointLocation {
   bool subject_inside{false};
   bool clip_inside{false};
   bool result_inside{false};
+  // True outer boundary of the layer's union coverage: one side of the edge
+  // is covered, the other is not.
   bool on_subject_boundary{false};
   bool on_clip_boundary{false};
+  // Internal edge: the point lies on a block edge whose both sides are
+  // covered by the layer (another block covers the neighbourhood), so the
+  // edge is not part of the layer's outer boundary.
+  bool on_subject_internal_edge{false};
+  bool on_clip_internal_edge{false};
 };
 
 struct VerificationIssue {

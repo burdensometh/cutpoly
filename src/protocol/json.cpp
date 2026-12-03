@@ -1,5 +1,7 @@
 #include "cutpoly/engine.hpp"
 
+#include "internal.hpp"
+
 #include <charconv>
 #include <cctype>
 #include <iomanip>
@@ -216,10 +218,10 @@ const Json& required(const JsonObject& object, const std::string& key) {
   return found->second;
 }
 
-Layer parseLayer(const Json& value, const std::string& name) {
+Block parseBlock(const Json& value, const std::string& name) {
   const auto& object = value.object();
-  Layer layer;
-  layer.fill_rule = parseFillRule(required(object, "fill_rule").string());
+  Block block;
+  block.fill_rule = parseFillRule(required(object, "fill_rule").string());
   const auto& rings = required(object, "rings").array();
   for (std::size_t ring_index = 0; ring_index < rings.size(); ++ring_index) {
     IntRing ring;
@@ -231,8 +233,28 @@ Layer parseLayer(const Json& value, const std::string& name) {
       ring.push_back({coordinates[0].integer(), coordinates[1].integer()});
     }
     if (ring.size() > 1 && ring.front() == ring.back()) ring.pop_back();
-    layer.rings.push_back(std::move(ring));
+    block.rings.push_back(std::move(ring));
   }
+  return block;
+}
+
+Layer parseLayer(const Json& value, const std::string& name) {
+  const auto& object = value.object();
+  Layer layer;
+  const auto blocks = object.find("blocks");
+  if (blocks != object.end()) {
+    if (object.find("fill_rule") != object.end() ||
+        object.find("rings") != object.end()) {
+      throw std::invalid_argument(name +
+                                  " must not mix blocks with fill_rule/rings");
+    }
+    for (const auto& block_value : blocks->second.array()) {
+      layer.blocks.push_back(parseBlock(block_value, name + " block"));
+    }
+    return layer;
+  }
+  // Legacy single-block shape: one fill rule applies to all rings.
+  layer.blocks.push_back(parseBlock(value, name));
   return layer;
 }
 
@@ -260,22 +282,46 @@ std::string newline(bool pretty) { return pretty ? "\n" : ""; }
 
 std::string separator(bool pretty) { return pretty ? ": " : ":"; }
 
-std::string layerToJson(const Layer& layer, bool pretty, int depth) {
+std::string blockToJson(const Block& block, bool pretty, int depth) {
   std::ostringstream out;
   out << "{" << newline(pretty);
   out << indent(pretty, depth + 1) << "\"fill_rule\"" << separator(pretty)
-      << "\"" << toString(layer.fill_rule) << "\"," << newline(pretty);
+      << "\"" << toString(block.fill_rule) << "\"," << newline(pretty);
   out << indent(pretty, depth + 1) << "\"rings\"" << separator(pretty) << "[";
-  if (!layer.rings.empty()) out << newline(pretty);
-  for (std::size_t i = 0; i < layer.rings.size(); ++i) {
+  if (!block.rings.empty()) out << newline(pretty);
+  for (std::size_t i = 0; i < block.rings.size(); ++i) {
     out << indent(pretty, depth + 2) << "[";
-    for (std::size_t j = 0; j < layer.rings[i].size(); ++j) {
+    for (std::size_t j = 0; j < block.rings[i].size(); ++j) {
       if (j != 0) out << "," << (pretty ? " " : "");
-      out << "[" << layer.rings[i][j].x << "," << (pretty ? " " : "")
-          << layer.rings[i][j].y << "]";
+      out << "[" << block.rings[i][j].x << "," << (pretty ? " " : "")
+          << block.rings[i][j].y << "]";
     }
     out << "]";
-    if (i + 1 != layer.rings.size()) out << ",";
+    if (i + 1 != block.rings.size()) out << ",";
+    out << newline(pretty);
+  }
+  out << indent(pretty, depth + 1) << "]" << newline(pretty)
+      << indent(pretty, depth) << "}";
+  return out.str();
+}
+
+std::string layerToJson(const Layer& layer, bool pretty, int depth) {
+  // Single-block (and empty) layers keep the legacy fill_rule/rings shape so
+  // old snapshots serialize identically; only genuinely multi-block layers
+  // use the blocks array.
+  if (layer.blocks.size() <= 1) {
+    const Block fallback{};
+    return blockToJson(layer.blocks.empty() ? fallback : layer.blocks.front(),
+                       pretty, depth);
+  }
+  std::ostringstream out;
+  out << "{" << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"blocks\"" << separator(pretty) << "["
+      << newline(pretty);
+  for (std::size_t i = 0; i < layer.blocks.size(); ++i) {
+    out << indent(pretty, depth + 2)
+        << blockToJson(layer.blocks[i], pretty, depth + 2);
+    if (i + 1 != layer.blocks.size()) out << ",";
     out << newline(pretty);
   }
   out << indent(pretty, depth + 1) << "]" << newline(pretty)
@@ -316,6 +362,22 @@ std::string requestToJson(const Request& request, bool pretty) {
 }
 
 std::string resultToJson(const Result& result, bool pretty) {
+  const auto fill_summary = [](const std::vector<FillRule>& block_fills,
+                               FillRule fallback) {
+    return block_fills.empty() ? toString(fallback)
+                               : internal::fillSummary(block_fills);
+  };
+  const auto emit_block_fills = [&](std::ostringstream& out,
+                                    const char* key,
+                                    const std::vector<FillRule>& block_fills) {
+    if (block_fills.size() <= 1) return;
+    out << indent(pretty, 1) << "\"" << key << "\"" << separator(pretty) << "[";
+    for (std::size_t i = 0; i < block_fills.size(); ++i) {
+      if (i != 0) out << "," << (pretty ? " " : "");
+      out << "\"" << toString(block_fills[i]) << "\"";
+    }
+    out << "]," << newline(pretty);
+  };
   std::ostringstream out;
   out << "{" << newline(pretty)
       << indent(pretty, 1) << "\"version\"" << separator(pretty) << "2,"
@@ -323,10 +385,14 @@ std::string resultToJson(const Result& result, bool pretty) {
       << indent(pretty, 1) << "\"operation\"" << separator(pretty) << "\""
       << toString(result.operation) << "\"," << newline(pretty)
       << indent(pretty, 1) << "\"subject_fill\"" << separator(pretty) << "\""
-      << toString(result.subject_fill) << "\"," << newline(pretty)
-      << indent(pretty, 1) << "\"clip_fill\"" << separator(pretty) << "\""
-      << toString(result.clip_fill) << "\"," << newline(pretty)
-      << indent(pretty, 1) << "\"digest\"" << separator(pretty) << "\""
+      << fill_summary(result.subject_block_fills, result.subject_fill) << "\","
+      << newline(pretty);
+  emit_block_fills(out, "subject_block_fills", result.subject_block_fills);
+  out << indent(pretty, 1) << "\"clip_fill\"" << separator(pretty) << "\""
+      << fill_summary(result.clip_block_fills, result.clip_fill) << "\","
+      << newline(pretty);
+  emit_block_fills(out, "clip_block_fills", result.clip_block_fills);
+  out << indent(pretty, 1) << "\"digest\"" << separator(pretty) << "\""
       << result.digest << "\"," << newline(pretty)
       << indent(pretty, 1) << "\"receipts\"" << separator(pretty) << "[";
   for (std::size_t i = 0; i < result.receipts.size(); ++i) {

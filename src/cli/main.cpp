@@ -6,6 +6,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -35,19 +36,21 @@ cutpoly::Request benchmarkRequest(std::size_t size) {
   if (size < 2 || size > 200) throw std::invalid_argument("benchmark size must be 2..200");
   cutpoly::Request request;
   request.operation = cutpoly::Operation::Intersection;
-  request.subject.fill_rule = cutpoly::FillRule::EvenOdd;
-  request.clip.fill_rule = cutpoly::FillRule::EvenOdd;
+  std::vector<cutpoly::IntRing> subject_rings;
+  std::vector<cutpoly::IntRing> clip_rings;
   for (std::size_t row = 0; row < size; ++row) {
     const std::int64_t y = static_cast<std::int64_t>(row * 4);
-    request.subject.rings.push_back({{0, y}, {static_cast<std::int64_t>(size * 4), y},
-                                     {static_cast<std::int64_t>(size * 4), y + 2}, {0, y + 2}});
+    subject_rings.push_back({{0, y}, {static_cast<std::int64_t>(size * 4), y},
+                             {static_cast<std::int64_t>(size * 4), y + 2}, {0, y + 2}});
   }
   for (std::size_t column = 0; column < size; ++column) {
     const std::int64_t x = static_cast<std::int64_t>(column * 4 + 1);
-    request.clip.rings.push_back({{x, -1}, {x + 2, -1},
-                                  {x + 2, static_cast<std::int64_t>(size * 4)},
-                                  {x, static_cast<std::int64_t>(size * 4)}});
+    clip_rings.push_back({{x, -1}, {x + 2, -1},
+                          {x + 2, static_cast<std::int64_t>(size * 4)},
+                          {x, static_cast<std::int64_t>(size * 4)}});
   }
+  request.subject = cutpoly::Layer::single(std::move(subject_rings));
+  request.clip = cutpoly::Layer::single(std::move(clip_rings));
   return request;
 }
 
@@ -93,7 +96,11 @@ int main(int argc, char** argv) {
                 << ",\"on_subject_boundary\":"
                 << (location.on_subject_boundary ? "true" : "false")
                 << ",\"on_clip_boundary\":"
-                << (location.on_clip_boundary ? "true" : "false") << "}\n";
+                << (location.on_clip_boundary ? "true" : "false")
+                << ",\"on_subject_internal_edge\":"
+                << (location.on_subject_internal_edge ? "true" : "false")
+                << ",\"on_clip_internal_edge\":"
+                << (location.on_clip_internal_edge ? "true" : "false") << "}\n";
       return 0;
     }
     if (command == "convert" && argc == 4) {
