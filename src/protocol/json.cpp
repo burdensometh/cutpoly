@@ -381,6 +381,18 @@ std::string resultToJson(const Result& result, bool pretty) {
   return out.str();
 }
 
+std::string adaptiveVerdictName(AdaptiveVerdict verdict) {
+  switch (verdict) {
+    case AdaptiveVerdict::Confirmed:
+      return "confirmed";
+    case AdaptiveVerdict::Refuted:
+      return "refuted";
+    case AdaptiveVerdict::Inconclusive:
+      return "inconclusive";
+  }
+  return "unknown";
+}
+
 std::string verificationToJson(const VerificationReport& report, bool pretty) {
   std::ostringstream out;
   out << "{" << newline(pretty)
@@ -394,6 +406,41 @@ std::string verificationToJson(const VerificationReport& report, bool pretty) {
       << report.grid_samples << "," << newline(pretty)
       << indent(pretty, 1) << "\"grid_disagreements\"" << separator(pretty)
       << report.grid_disagreements << "," << newline(pretty)
+      << indent(pretty, 1) << "\"adaptive_verification\"" << separator(pretty)
+      << "{" << newline(pretty)
+      << indent(pretty, 2) << "\"verdict\"" << separator(pretty) << "\""
+      << adaptiveVerdictName(report.adaptive.verdict) << "\"," << newline(pretty)
+      << indent(pretty, 2) << "\"coverage_lower\"" << separator(pretty)
+      << std::setprecision(18) << report.adaptive.coverage_lower << ","
+      << newline(pretty)
+      << indent(pretty, 2) << "\"coverage_upper\"" << separator(pretty)
+      << std::setprecision(18) << report.adaptive.coverage_upper << ","
+      << newline(pretty)
+      << indent(pretty, 2) << "\"exact_area\"" << separator(pretty)
+      << std::setprecision(18) << report.adaptive.exact_area << ","
+      << newline(pretty)
+      << indent(pretty, 2) << "\"root_cells\"" << separator(pretty)
+      << report.adaptive.root_cells << "," << newline(pretty)
+      << indent(pretty, 2) << "\"visited_cells\"" << separator(pretty)
+      << report.adaptive.visited_cells << "," << newline(pretty)
+      << indent(pretty, 2) << "\"subdivisions\"" << separator(pretty)
+      << report.adaptive.subdivisions << "," << newline(pretty)
+      << indent(pretty, 2) << "\"uniform_cells\"" << separator(pretty)
+      << report.adaptive.uniform_cells << "," << newline(pretty)
+      << indent(pretty, 2) << "\"split_cells\"" << separator(pretty)
+      << report.adaptive.split_cells << "," << newline(pretty)
+      << indent(pretty, 2) << "\"unresolved_cells\"" << separator(pretty)
+      << report.adaptive.unresolved_cells << "," << newline(pretty)
+      << indent(pretty, 2) << "\"boundary_points_skipped\"" << separator(pretty)
+      << report.adaptive.boundary_points_skipped << "," << newline(pretty)
+      << indent(pretty, 2) << "\"definite_disagreements\"" << separator(pretty)
+      << report.adaptive.definite_disagreements << "," << newline(pretty)
+      << indent(pretty, 2) << "\"cell_budget_exhausted\"" << separator(pretty)
+      << (report.adaptive.cell_budget_exhausted ? "true" : "false") << ","
+      << newline(pretty)
+      << indent(pretty, 2) << "\"depth_limit_reached\"" << separator(pretty)
+      << (report.adaptive.depth_limit_reached ? "true" : "false")
+      << newline(pretty) << indent(pretty, 1) << "}," << newline(pretty)
       << indent(pretty, 1) << "\"issues\"" << separator(pretty) << "[";
   for (std::size_t i = 0; i < report.issues.size(); ++i) {
     if (i != 0) out << ",";

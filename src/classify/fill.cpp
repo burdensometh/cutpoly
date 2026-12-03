@@ -96,6 +96,12 @@ bool pointInLayerExact(const Layer& layer, const RationalPoint& point,
       const auto& ib = ring[(i + 1) % ring.size()];
       const RationalPoint a{Rational(ia.x), Rational(ia.y)};
       const RationalPoint b{Rational(ib.x), Rational(ib.y)};
+      // Cheap exact row filter: an edge wholly strictly above or below the
+      // probe cannot cross its horizontal line and cannot contain it.
+      if ((a.y > point.y && b.y > point.y) ||
+          (a.y < point.y && b.y < point.y)) {
+        continue;
+      }
       const Rational side = cross(a, b, point);
       if (side.isZero() && pointOnSegment(point, a, b)) on_boundary = true;
 

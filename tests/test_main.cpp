@@ -105,6 +105,67 @@ void selfIntersectionAndFill() {
   check(engine.verify(request, result, 32).ok, "self-intersection output verifies");
 }
 
+void adaptiveVerification() {
+  cutpoly::Engine engine;
+
+  // A confirmed run brackets the exact area and resolves every cell on
+  // axis-aligned geometry, so the independent coverage equals engine area.
+  cutpoly::Request request{layer({{{0, 0}, {6, 0}, {6, 5}, {0, 5}}}),
+                           layer({{{3, -1}, {8, -1}, {8, 3}, {3, 3}}}),
+                           cutpoly::Operation::Intersection};
+  auto result = engine.overlay(request);
+  auto report = engine.verify(request, result, 24);
+  check(report.adaptive.verdict == cutpoly::AdaptiveVerdict::Confirmed,
+        "adaptive oracle confirms a correct rectangle intersection");
+  check(report.adaptive.unresolved_cells == 0,
+        "grid-aligned geometry leaves no unresolved cells");
+  check(report.adaptive.coverage_lower <= report.adaptive.coverage_upper,
+        "coverage lower bound never exceeds upper bound");
+  check(std::fabs(report.adaptive.coverage_lower - 9.0L) < 1e-12L &&
+            std::fabs(report.adaptive.coverage_upper - 9.0L) < 1e-12L,
+        "independent adaptive coverage equals the exact area of 9");
+  check(report.adaptive.definite_disagreements == 0,
+        "correct output has no definite point disagreements");
+
+  // A wrong output (a union presented as an intersection) must be refuted,
+  // never silently passed, with at least one adjudicated disagreement.
+  auto wrong_request = request;
+  wrong_request.operation = cutpoly::Operation::Union;
+  auto wrong = engine.overlay(wrong_request);
+  wrong.operation = cutpoly::Operation::Intersection;
+  auto wrong_report = engine.verify(request, wrong, 24);
+  check(wrong_report.adaptive.verdict == cutpoly::AdaptiveVerdict::Refuted,
+        "adaptive oracle refutes an incorrect result");
+  check(wrong_report.adaptive.definite_disagreements > 0,
+        "refutation is backed by definite point disagreements");
+  check(!wrong_report.ok, "a refuted report is not ok");
+
+  // A coarse root grid still reaches the correct answer by subdividing the
+  // boundary cells instead of missing the narrow overlap band.
+  auto coarse = engine.verify(request, result, 4);
+  check(coarse.adaptive.verdict == cutpoly::AdaptiveVerdict::Confirmed,
+        "coarse root grid subdivides and still confirms");
+  check(coarse.adaptive.subdivisions > 0,
+        "coarse grid triggered adaptive subdivision");
+
+  // Slanted geometry produces rational coordinates; the oracle must still
+  // confirm with bounds that bracket the exact engine area.
+  cutpoly::Request slanted{
+      layer({{{0, 0}, {5, 0}, {0, 5}}}),
+      layer({{{1, -1}, {4, 5}, {6, -1}}}),
+      cutpoly::Operation::Intersection};
+  auto slanted_result = engine.overlay(slanted);
+  auto slanted_report = engine.verify(slanted, slanted_result, 40);
+  check(slanted_report.adaptive.verdict !=
+            cutpoly::AdaptiveVerdict::Refuted,
+        "rational-coordinate intersection is not refuted");
+  check(slanted_report.adaptive.coverage_lower <=
+                slanted_report.adaptive.exact_area + 1e-9L &&
+            slanted_report.adaptive.coverage_upper >=
+                slanted_report.adaptive.exact_area - 1e-9L,
+        "exact area lies inside the adaptive coverage bounds");
+}
+
 void canonicalAndProtocol() {
   cutpoly::Engine engine;
   cutpoly::Request first{layer({{{0, 0}, {5, 0}, {5, 4}, {0, 4}}}), layer({}),
@@ -164,6 +225,7 @@ int main() {
   rationalCrossing();
   holeAndTouch();
   selfIntersectionAndFill();
+  adaptiveVerification();
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();

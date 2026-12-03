@@ -6,7 +6,7 @@
 namespace cutpoly::internal {
 
 VerificationReport verifyResult(const Request& request, const Result& result,
-                                std::size_t grid_resolution) {
+                                std::size_t root_resolution) {
   VerificationReport report;
   std::set<std::string> directed_edges;
   for (std::size_t index = 0; index < result.rings.size(); ++index) {
@@ -61,13 +61,44 @@ VerificationReport verifyResult(const Request& request, const Result& result,
         {"negative_total_area", "shell and hole orientation yields negative total area",
          std::nullopt});
   }
-  report.grid_disagreements =
-      gridDisagreements(request, result, grid_resolution, &report.grid_samples);
-  if (report.grid_disagreements != 0) {
+
+  // Independent adaptive verification.  The oracle subdivides boundary
+  // cells with exact rational arithmetic, explicitly skips points it cannot
+  // adjudicate, and accumulates strict coverage bounds.  An undecided result
+  // is reported as an issue rather than treated as a pass.
+  report.adaptive = adaptiveVerify(
+      request, result,
+      AdaptiveLimits{/*root_resolution=*/root_resolution,
+                     /*max_depth=*/18, /*cell_budget=*/250000});
+  report.grid_samples = report.adaptive.visited_cells;
+  report.grid_disagreements = report.adaptive.definite_disagreements;
+  if (report.adaptive.verdict == AdaptiveVerdict::Refuted) {
+    if (report.adaptive.definite_disagreements != 0) {
+      report.issues.push_back(
+          {"adaptive_reference_disagreement",
+           "adaptive independent reference disagrees with output coverage at " +
+               std::to_string(report.adaptive.definite_disagreements) +
+               " adjudicated samples",
+           std::nullopt});
+    } else {
+      report.issues.push_back(
+          {"coverage_bounds_violation",
+           "exact engine area " +
+               std::to_string(report.adaptive.exact_area) +
+               " lies outside independent coverage bounds [" +
+               std::to_string(report.adaptive.coverage_lower) + ", " +
+               std::to_string(report.adaptive.coverage_upper) + "]",
+           std::nullopt});
+    }
+  } else if (report.adaptive.verdict == AdaptiveVerdict::Inconclusive) {
     report.issues.push_back(
-        {"grid_reference_disagreement",
-         "independent cell-center reference disagrees with output coverage at " +
-             std::to_string(report.grid_disagreements) + " samples",
+        {"adaptive_verification_inconclusive",
+         "adaptive reference could not adjudicate " +
+             std::to_string(report.adaptive.unresolved_cells) +
+             " boundary cells within resource limits; coverage bounds [" +
+             std::to_string(report.adaptive.coverage_lower) + ", " +
+             std::to_string(report.adaptive.coverage_upper) +
+             "] do not determine the verdict",
          std::nullopt});
   }
   report.ok = report.issues.empty();

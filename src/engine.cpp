@@ -72,8 +72,8 @@ PointLocation Engine::inspect(const Request& request, long double x,
 }
 
 VerificationReport Engine::verify(const Request& request, const Result& result,
-                                  std::size_t grid_resolution) const {
-  return internal::verifyResult(request, result, grid_resolution);
+                                  std::size_t root_resolution) const {
+  return internal::verifyResult(request, result, root_resolution);
 }
 
 std::string toString(FillRule rule) {

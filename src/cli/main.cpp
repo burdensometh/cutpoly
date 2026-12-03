@@ -54,7 +54,7 @@ cutpoly::Request benchmarkRequest(std::size_t size) {
 void usage() {
   std::cerr << "usage:\n"
             << "  cutpoly overlay <request.json>\n"
-            << "  cutpoly validate <request.json> [grid-resolution]\n"
+            << "  cutpoly validate <request.json> [root-resolution]\n"
             << "  cutpoly inspect <request.json> --point <x> <y>\n"
             << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
             << "  cutpoly benchmark <size>\n";
@@ -78,8 +78,8 @@ int main(int argc, char** argv) {
     if (command == "validate" && (argc == 3 || argc == 4)) {
       const auto request = cutpoly::requestFromJson(readFile(argv[2]));
       const auto result = engine.overlay(request);
-      const std::size_t resolution = argc == 4 ? std::stoul(argv[3]) : 48;
-      const auto report = engine.verify(request, result, resolution);
+      const std::size_t root_resolution = argc == 4 ? std::stoul(argv[3]) : 48;
+      const auto report = engine.verify(request, result, root_resolution);
       std::cout << cutpoly::verificationToJson(report, true) << "\n";
       return report.ok ? 0 : 1;
     }
@@ -110,11 +110,20 @@ int main(int argc, char** argv) {
       const auto result = engine.overlay(request);
       const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
           std::chrono::steady_clock::now() - started);
-      const auto report = engine.verify(request, result, std::min<std::size_t>(64, size * 2));
+      // The benchmark lattice repeats on a period-4 grid, so a root
+      // resolution of `size` aligns cell lines with the strip geometry and
+      // lets the adaptive oracle confirm instead of subdividing to the cap.
+      const auto report = engine.verify(request, result, size);
       std::cout << "{\"size\":" << size << ",\"elapsed_us\":" << elapsed.count()
                 << ",\"candidate_pairs\":" << result.statistics.candidate_pairs
                 << ",\"atomic_edges\":" << result.statistics.atomic_edges
                 << ",\"output_rings\":" << result.rings.size()
+                << ",\"adaptive_verdict\":"
+                << static_cast<int>(report.adaptive.verdict)
+                << ",\"coverage_lower\":" << report.adaptive.coverage_lower
+                << ",\"coverage_upper\":" << report.adaptive.coverage_upper
+                << ",\"unresolved_cells\":"
+                << report.adaptive.unresolved_cells
                 << ",\"grid_disagreements\":" << report.grid_disagreements
                 << ",\"digest\":\"" << result.digest << "\"}\n";
       return report.ok ? 0 : 1;

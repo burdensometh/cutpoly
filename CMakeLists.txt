@@ -16,7 +16,8 @@ add_library(cutpoly_lib
   src/topology/overlay.cpp
   src/normalize/normalize.cpp
   src/verify/verifier.cpp
-  src/verify/grid_oracle.cpp
+  src/verify/adaptive_oracle.cpp
+  src/verify/sweep_classifier.cpp
   src/protocol/json.cpp
   src/protocol/snapshot.cpp
   src/engine.cpp

@@ -56,6 +56,23 @@ struct SelectionResult {
 [[nodiscard]] bool pointInLayerExact(const Layer& layer,
                                      const RationalPoint& point,
                                      bool* boundary = nullptr);
+[[nodiscard]] bool pointInResultExact(const std::vector<OutputRing>& rings,
+                                      const RationalPoint& point,
+                                      bool* boundary = nullptr);
+
+// Exact horizontal sweep classifier.  A slice at each distinct probe y is
+// built once and shared, turning membership from an O(edges) winding scan
+// into an O(log crossings) binary search.  Independent of the engine's edge
+// selector: it recomputes membership from raw ring geometry.
+class PointSweep {
+ public:
+  virtual ~PointSweep() = default;
+  [[nodiscard]] virtual bool contains(const RationalPoint& point,
+                                      bool* on_boundary = nullptr) = 0;
+};
+[[nodiscard]] PointSweep* makeLayerSweep(const Layer& layer);
+[[nodiscard]] PointSweep* makeResultSweep(
+    const std::vector<OutputRing>& rings);
 [[nodiscard]] bool pointInResult(const std::vector<OutputRing>& rings,
                                  long double x, long double y,
                                  bool* boundary = nullptr);
@@ -69,10 +86,14 @@ struct SelectionResult {
     std::vector<std::vector<RationalPoint>> rings);
 [[nodiscard]] VerificationReport verifyResult(const Request& request,
                                                const Result& result,
-                                               std::size_t grid_resolution);
-[[nodiscard]] std::size_t gridDisagreements(const Request& request,
-                                            const Result& result,
-                                            std::size_t resolution,
-                                            std::size_t* samples);
+                                               std::size_t root_resolution);
+struct AdaptiveLimits {
+  std::size_t root_resolution{48};
+  std::size_t max_depth{18};
+  std::size_t cell_budget{250000};
+};
+[[nodiscard]] AdaptiveCoverage adaptiveVerify(
+    const Request& request, const Result& result,
+    const AdaptiveLimits& limits = AdaptiveLimits{});
 
 }  // namespace cutpoly::internal

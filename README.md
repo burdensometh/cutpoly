@@ -29,7 +29,19 @@ ctest --test-dir build --output-on-failure
 }
 ```
 
-Every output point has a decimal pair for ordinary consumers and an exact canonical `numerator/denominator` pair. Canonical ring order is stable across rotated or reversed equivalent inputs. Validation is intentionally independent of the production edge selector: it checks ring topology and exact signed area, boolean area identities where applicable, and a bounded cell-sampling reference.
+Every output point has a decimal pair for ordinary consumers and an exact canonical `numerator/denominator` pair. Canonical ring order is stable across rotated or reversed equivalent inputs. Validation is intentionally independent of the production edge selector: it checks ring topology and exact signed area, boolean area identities where applicable, and an adaptive exact-rational coverage reference.
+
+## Adaptive independent verification
+
+A fixed-resolution sampling grid can miss a narrow overlap band that falls between sample points and treats boundary cells as noise. The verifier therefore uses an adaptive quadtree oracle instead:
+
+- The bounding box is split into root cells, and a cell is *uniform* when no boundary edge crosses its open interior; its whole area is adjudicated from one exact dyadic center point.
+- A boundary cell keeps subdividing. A leaf whose crossing edges all share one supporting line is resolved exactly by Sutherland–Hodgman half-plane clipping, classifying each clipped piece from a single point. Only leaves containing a true vertex or crossing (a finite set) keep splitting.
+- Every predicate uses exact rational arithmetic — point-in-polygon winding, segment/cell intersection, and clipped-piece area. A shared horizontal sweep classifier precomputes each distinct probe row once, so point queries are logarithmic rather than a full edge scan.
+- Points the oracle cannot adjudicate (on a boundary, or a vertex leaf that reaches the depth/cell budget) are explicitly skipped and counted. They contribute to a strict coverage **upper bound**; adjudicated interior contributes the **lower bound**. The bounds are exact rationals until the final conversion.
+- The verdict is `confirmed`, `refuted`, or `inconclusive`. Any definite point disagreement, or an exact engine area outside the bounds, refutes the output. If unadjudicated cells remain beyond a tight relative-area tolerance the result is `inconclusive` — never silently passed — and the CLI exits non-zero. The engine's exact rational area remains the final reference and must lie inside the accumulated bounds.
+
+Resource limits (root resolution, maximum subdivision depth, cell budget) bound the work; exhausting them yields an honest `inconclusive` verdict with the surviving coverage gap reported, rather than a false confirmation.
 
 ## Snapshot formats
 

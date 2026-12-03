@@ -1,0 +1,10 @@
+/workspace/68-cutpoly-CP20/build/CMakeFiles/cutpoly_lib.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/cutpoly.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/cutpoly_tests.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/test.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/edit_cache.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/rebuild_cache.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/list_install_components.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/install.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/install/local.dir
+/workspace/68-cutpoly-CP20/build/CMakeFiles/install/strip.dir
