@@ -40,6 +40,50 @@ struct Contact {
   std::size_t second_segment{};
 };
 
+// Identity of one original input edge, resolved back to the request layers.
+// Indices are 0-based: layer 0 is "subject", layer 1 is "clip"; ring indexes
+// the layer's ring array and edge indexes the ring segment from ring[edge] to
+// ring[(edge + 1) % ring.size()]. The integer endpoints are the verbatim
+// request coordinates, so a witness stays interpretable after reordering.
+struct SourceEdgeRef {
+  std::size_t layer{};
+  std::size_t ring{};
+  std::size_t edge{};
+  IntPoint a;
+  IntPoint b;
+  // Exact parameter with contact_point == a + contact_t * (b - a).
+  Rational contact_t;
+  bool contact_at_a{false};   // contact point is the edge's first endpoint
+  bool contact_at_b{false};   // contact point is the edge's second endpoint
+  bool contact_interior{false};  // 0 < contact_t < 1: the edge is struck
+  // True when at least one noded atomic piece of this source edge incident at
+  // the contact was selected into the overlay boundary.
+  bool survives_at_contact{false};
+};
+
+// A reference to an edge of a normalized output ring. The contact point does
+// not have to be a ring vertex: ordinary collinear normalization may have
+// removed it from ring.points while the edge still spans across it.
+struct ResultEdgeRef {
+  std::size_t ring{};
+  std::size_t edge{};
+};
+
+// A complete, order-independent witness for one T-shaped contact: one original
+// edge is hit at an interior point (hit) and another original edge terminates
+// at the same exact point (terminating). Visibility is evaluated against the
+// final normalized rings with exact predicates, so the distinction survives
+// collinear point removal and survives persistence in the result snapshot.
+struct TContactWitness {
+  std::string key;
+  RationalPoint point;
+  SourceEdgeRef hit_edge;
+  SourceEdgeRef terminating_edge;
+  // True iff the exact contact point lies on an edge of a visible output ring.
+  bool on_result_edge{false};
+  std::optional<ResultEdgeRef> result_edge;
+};
+
 struct OutputRing {
   std::vector<RationalPoint> points;
   bool hole{false};
@@ -63,6 +107,9 @@ struct Result {
   FillRule clip_fill{FillRule::EvenOdd};
   std::vector<OutputRing> rings;
   std::vector<Contact> contacts;
+  // Canonically ordered T-junction witnesses with resolved original edges and
+  // exact visibility against the normalized rings.
+  std::vector<TContactWitness> t_witnesses;
   std::vector<std::string> receipts;
   Statistics statistics;
   std::string digest;
@@ -73,5 +120,6 @@ struct Result {
 [[nodiscard]] std::string toString(ContactKind kind);
 [[nodiscard]] FillRule parseFillRule(const std::string& text);
 [[nodiscard]] Operation parseOperation(const std::string& text);
+[[nodiscard]] ContactKind parseContactKind(const std::string& text);
 
 }  // namespace cutpoly

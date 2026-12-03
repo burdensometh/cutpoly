@@ -25,10 +25,21 @@ struct AtomicEdge {
   unsigned layer_mask{};
 };
 
+struct TContactObservation {
+  RationalPoint point;
+  std::size_t hit_source{};
+  std::size_t terminating_source{};
+  std::string dedup_key;
+};
+
 struct NodingResult {
   std::vector<SourceSegment> sources;
   std::vector<AtomicEdge> edges;
   std::vector<Contact> contacts;
+  // Raw role-resolved T observations captured while pairing source segments.
+  // hit_source is the edge containing the point in its interior;
+  // terminating_source is the edge ending at the point.
+  std::vector<TContactObservation> t_observations;
   std::size_t candidate_pairs{};
   std::size_t exact_intersections{};
 };
@@ -63,6 +74,14 @@ struct SelectionResult {
 [[nodiscard]] NodingResult node(const Request& request);
 [[nodiscard]] SelectionResult selectBoundary(const Request& request,
                                              const NodingResult& noding);
+[[nodiscard]] std::vector<TContactWitness> buildTContactWitnesses(
+    const NodingResult& noding, const SelectionResult& selection,
+    const std::vector<OutputRing>& rings);
+// Exact point-on-normalized-ring lookup; the point may be a removed collinear
+// vertex and therefore need not equal any ring.points entry.
+[[nodiscard]] bool locateOnResultRings(const std::vector<OutputRing>& rings,
+                                      const RationalPoint& point,
+                                      ResultEdgeRef* reference = nullptr);
 [[nodiscard]] std::vector<std::vector<RationalPoint>> stitch(
     const SelectionResult& selection);
 [[nodiscard]] std::vector<OutputRing> normalize(

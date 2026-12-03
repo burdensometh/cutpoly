@@ -52,6 +52,8 @@ Result Engine::overlay(const Request& request) const {
 
   auto raw_rings = internal::stitch(selection);
   result.rings = internal::normalize(std::move(raw_rings));
+  result.t_witnesses =
+      internal::buildTContactWitnesses(noding, selection, result.rings);
   result.statistics.output_rings = result.rings.size();
   result.receipts.push_back("normalized");
   result.digest = stableDigest(canonicalPayload(result));
@@ -69,6 +71,21 @@ PointLocation Engine::inspect(const Request& request, long double x,
   location.result_inside = internal::booleanValue(
       request.operation, location.subject_inside, location.clip_inside);
   return location;
+}
+
+std::vector<TContactWitness> Engine::inspectTContacts(
+    const Request& request, const RationalPoint& point) const {
+  const Result result = overlay(request);
+  return findTContactWitnesses(result, point);
+}
+
+std::vector<TContactWitness> findTContactWitnesses(
+    const Result& result, const RationalPoint& point) {
+  std::vector<TContactWitness> matches;
+  for (const TContactWitness& witness : result.t_witnesses) {
+    if (witness.point == point) matches.push_back(witness);
+  }
+  return matches;
 }
 
 VerificationReport Engine::verify(const Request& request, const Result& result,
@@ -132,6 +149,14 @@ Operation parseOperation(const std::string& text) {
   if (text == "difference") return Operation::Difference;
   if (text == "xor") return Operation::Xor;
   throw std::invalid_argument("unsupported operation: " + text);
+}
+
+ContactKind parseContactKind(const std::string& text) {
+  if (text == "proper_crossing") return ContactKind::ProperCrossing;
+  if (text == "endpoint_touch") return ContactKind::EndpointTouch;
+  if (text == "t_junction") return ContactKind::TJunction;
+  if (text == "collinear_overlap") return ContactKind::CollinearOverlap;
+  throw std::invalid_argument("unsupported contact kind: " + text);
 }
 
 }  // namespace cutpoly

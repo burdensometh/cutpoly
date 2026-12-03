@@ -14,6 +14,7 @@ add_library(cutpoly_lib
   src/noding/noder.cpp
   src/classify/fill.cpp
   src/topology/overlay.cpp
+  src/topology/witness.cpp
   src/normalize/normalize.cpp
   src/verify/verifier.cpp
   src/verify/grid_oracle.cpp
@@ -38,6 +39,9 @@ if(CUTPOLY_BUILD_TESTS)
   target_link_libraries(cutpoly_tests PRIVATE cutpoly_lib)
   target_include_directories(cutpoly_tests PRIVATE src)
   add_test(NAME cutpoly_native COMMAND cutpoly_tests)
+  add_test(NAME cutpoly_witness_cli
+    COMMAND bash ${CMAKE_SOURCE_DIR}/tests/witness_cli_check.sh
+            $<TARGET_FILE:cutpoly> ${CMAKE_SOURCE_DIR})
 endif()
 
 install(TARGETS cutpoly cutpoly_lib)

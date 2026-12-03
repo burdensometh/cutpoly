@@ -1,10 +1,12 @@
 #include "cutpoly/engine.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -157,6 +159,222 @@ void invalidInput() {
   check(rejected, "fractional JSON input coordinate is rejected");
 }
 
+std::vector<std::string> witnessSignatures(const cutpoly::Result& result) {
+  auto edgeSignature = [](const cutpoly::IntPoint& a,
+                          const cutpoly::IntPoint& b) {
+    cutpoly::IntPoint lo = a;
+    cutpoly::IntPoint hi = b;
+    if (hi.x < lo.x || (hi.x == lo.x && hi.y < lo.y)) std::swap(lo, hi);
+    return std::to_string(lo.x) + "," + std::to_string(lo.y) + "|" +
+           std::to_string(hi.x) + "," + std::to_string(hi.y);
+  };
+  std::vector<std::string> signatures;
+  for (const auto& witness : result.t_witnesses) {
+    signatures.push_back(cutpoly::pointKey(witness.point) + "|" +
+                        edgeSignature(witness.hit_edge.a, witness.hit_edge.b) + "|" +
+                        edgeSignature(witness.terminating_edge.a,
+                                      witness.terminating_edge.b) + "|" +
+                        std::to_string(witness.on_result_edge) + "|" +
+                        (witness.result_edge.has_value()
+                             ? std::to_string(witness.result_edge->ring) + ":" +
+                                   std::to_string(witness.result_edge->edge)
+                             : "-"));
+  }
+  std::sort(signatures.begin(), signatures.end());
+  return signatures;
+}
+
+void tContactWitnesses() {
+  cutpoly::Engine engine;
+  // Classic T: the subject's bottom edge is struck at its interior by two clip
+  // edges whose endpoints terminate on it; the clip top span is collinear.
+  const cutpoly::Request unionRequest{
+      layer({{{0, 0}, {10, 0}, {10, 10}, {0, 10}}}),
+      layer({{{4, 0}, {4, -5}, {8, -5}, {8, 0}}}),
+      cutpoly::Operation::Union};
+  const cutpoly::Result unionResult = engine.overlay(unionRequest);
+  check(unionResult.t_witnesses.size() == 2,
+        "union reports two T-contact witnesses");
+
+  const cutpoly::RationalPoint p4{cutpoly::Rational(4), cutpoly::Rational(0)};
+  const cutpoly::RationalPoint p8{cutpoly::Rational(8), cutpoly::Rational(0)};
+  const auto at4 = cutpoly::findTContactWitnesses(unionResult, p4);
+  check(at4.size() == 1, "exact point lookup finds the witness at (4,0)");
+  const cutpoly::TContactWitness& w4 = at4.front();
+  check(w4.point == p4, "witness contact point uses exact coordinates");
+
+  check(w4.hit_edge.layer == 0 && w4.hit_edge.ring == 0 &&
+            w4.hit_edge.edge == 0,
+        "hit edge resolves to subject ring 0 edge 0");
+  check(w4.hit_edge.a == cutpoly::IntPoint{0, 0} &&
+            w4.hit_edge.b == cutpoly::IntPoint{10, 0},
+        "hit edge records the verbatim original subject edge endpoints");
+  check(w4.hit_edge.contact_interior && !w4.hit_edge.contact_at_a &&
+            !w4.hit_edge.contact_at_b,
+        "the hit edge contains the contact strictly in its interior");
+  check(w4.hit_edge.contact_t ==
+            cutpoly::Rational(cutpoly::BigInt(2), cutpoly::BigInt(5)),
+        "hit edge contact parameter is the exact rational 2/5");
+
+  check(w4.terminating_edge.layer == 1 &&
+            w4.terminating_edge.ring == 0 && w4.terminating_edge.edge == 0,
+        "terminating edge resolves to clip ring 0 edge 0");
+  check(w4.terminating_edge.a == cutpoly::IntPoint{4, 0} &&
+            w4.terminating_edge.b == cutpoly::IntPoint{4, -5},
+        "terminating edge records the verbatim original clip edge endpoints");
+  check(w4.terminating_edge.contact_at_a &&
+            !w4.terminating_edge.contact_at_b &&
+            w4.terminating_edge.contact_t == cutpoly::Rational(0),
+        "the contact is the terminating edge's first endpoint at t=0");
+
+  check(w4.on_result_edge && w4.result_edge.has_value() &&
+            w4.result_edge->ring == 0 && w4.result_edge->edge == 0,
+        "union T point is on visible result ring 0 edge 0");
+  check(w4.hit_edge.survives_at_contact &&
+            w4.terminating_edge.survives_at_contact,
+        "both role edges contribute selected atoms at the union contact");
+
+  // Difference keeps the subject square; collinear normalization removes the
+  // T points from the ring vertices but the straight bottom result edge still
+  // spans both contacts.
+  cutpoly::Request differenceRequest = unionRequest;
+  differenceRequest.operation = cutpoly::Operation::Difference;
+  const cutpoly::Result differenceResult = engine.overlay(differenceRequest);
+  check(differenceResult.rings.size() == 1 &&
+            differenceResult.rings[0].points.size() == 4,
+        "difference normalizes the struck edge to four corner vertices");
+  bool p4_is_ring_vertex = false;
+  for (const auto& point : differenceResult.rings[0].points) {
+    if (point == p4) p4_is_ring_vertex = true;
+  }
+  check(!p4_is_ring_vertex,
+        "the collinear T point is removed from normalized ring vertices");
+  const auto differenceAt4 =
+      cutpoly::findTContactWitnesses(differenceResult, p4);
+  check(differenceAt4.size() == 1 && differenceAt4.front().on_result_edge,
+        "a normalized-away collinear T point still locates on a visible result edge");
+  check(differenceAt4.front().result_edge.has_value() &&
+            differenceAt4.front().result_edge->ring == 0 &&
+            differenceAt4.front().result_edge->edge == 0,
+        "the visible edge is the normalized (0,0)-(10,0) bottom edge");
+  check(differenceAt4.front().hit_edge.survives_at_contact,
+        "the hit subject edge survives the difference");
+  check(!differenceAt4.front().terminating_edge.survives_at_contact,
+        "the terminating clip edge is canceled in the difference");
+
+  // Touch-only intersection has zero area: no result rings, so every T witness
+  // must report the contact on canceled input edges.
+  cutpoly::Request intersectionRequest = unionRequest;
+  intersectionRequest.operation = cutpoly::Operation::Intersection;
+  const cutpoly::Result intersectionResult = engine.overlay(intersectionRequest);
+  check(intersectionResult.rings.empty(),
+        "touch-only intersection produces no area rings");
+  for (const auto& point : {p4, p8}) {
+    const auto matches =
+        cutpoly::findTContactWitnesses(intersectionResult, point);
+    check(matches.size() == 1 && !matches.front().on_result_edge &&
+              !matches.front().result_edge.has_value(),
+          "intersection T witness distinguishes a canceled input edge");
+    check(!matches.front().hit_edge.survives_at_contact &&
+              !matches.front().terminating_edge.survives_at_contact,
+          "no role atom is selected for the touch-only intersection");
+  }
+
+  // Ordinary endpoint-to-endpoint corner contact must remain endpoint_touch
+  // and must never produce a T witness.
+  const cutpoly::Request cornerRequest{
+      layer({{{0, 0}, {2, 0}, {2, 2}, {0, 2}}}),
+      layer({{{2, 2}, {4, 2}, {4, 4}, {2, 4}}}),
+      cutpoly::Operation::Union};
+  const cutpoly::Result cornerResult = engine.overlay(cornerRequest);
+  check(cornerResult.t_witnesses.empty(),
+        "corner endpoint touch produces no T witnesses");
+  bool endpointTouchSeen = false;
+  bool tJunctionSeen = false;
+  const cutpoly::RationalPoint cornerPoint{cutpoly::Rational(2),
+                                          cutpoly::Rational(2)};
+  for (const auto& contact : cornerResult.contacts) {
+    if (contact.kind == cutpoly::ContactKind::EndpointTouch &&
+        contact.point == cornerPoint) {
+      endpointTouchSeen = true;
+    }
+    if (contact.kind == cutpoly::ContactKind::TJunction) tJunctionSeen = true;
+  }
+  check(endpointTouchSeen && !tJunctionSeen,
+        "corner contact is classified endpoint_touch, not t_junction");
+
+  // Changing input order must not change the witness classification: swap the
+  // layers (symmetric union), rotate ring starts, and reverse traversal.
+  const std::vector<std::string> baseSignature = witnessSignatures(unionResult);
+  cutpoly::Request swappedLayers = unionRequest;
+  std::swap(swappedLayers.subject, swappedLayers.clip);
+  check(witnessSignatures(engine.overlay(swappedLayers)) == baseSignature,
+        "swapping subject and clip order keeps T witness classification");
+
+  cutpoly::Request rotatedSubject = unionRequest;
+  {
+    auto& ring = rotatedSubject.subject.rings[0];
+    const cutpoly::IntPoint first = ring.front();
+    ring.erase(ring.begin());
+    ring.push_back(first);
+  }
+  check(witnessSignatures(engine.overlay(rotatedSubject)) == baseSignature,
+        "rotating the subject ring start keeps T witness classification");
+
+  cutpoly::Request reversedSubject = unionRequest;
+  std::reverse(reversedSubject.subject.rings[0].begin(),
+               reversedSubject.subject.rings[0].end());
+  check(witnessSignatures(engine.overlay(reversedSubject)) == baseSignature,
+        "reversing the subject ring keeps T witness classification");
+
+  cutpoly::Request rotatedClip = unionRequest;
+  {
+    auto& ring = rotatedClip.clip.rings[0];
+    const cutpoly::IntPoint first = ring.front();
+    ring.erase(ring.begin());
+    ring.push_back(first);
+  }
+  check(witnessSignatures(engine.overlay(rotatedClip)) == baseSignature,
+        "rotating the clip ring start keeps T witness classification");
+
+  // Persistence: serialize the result and reopen it; the witness query must
+  // still answer with the same evidence.
+  const std::string resultJson = cutpoly::resultToJson(unionResult, false);
+  const cutpoly::Result reloaded = cutpoly::resultFromJson(resultJson);
+  check(reloaded.t_witnesses.size() == unionResult.t_witnesses.size(),
+        "result snapshot round-trip preserves every T witness");
+  const auto reloadedAt4 = cutpoly::findTContactWitnesses(reloaded, p4);
+  check(reloadedAt4.size() == 1, "a reopened result still answers the witness query");
+  const bool sameResultRef =
+      reloadedAt4.front().result_edge.has_value() == w4.result_edge.has_value() &&
+      (!reloadedAt4.front().result_edge.has_value() ||
+       (reloadedAt4.front().result_edge->ring == w4.result_edge->ring &&
+        reloadedAt4.front().result_edge->edge == w4.result_edge->edge));
+  check(reloadedAt4.front().key == w4.key &&
+            reloadedAt4.front().hit_edge.a == w4.hit_edge.a &&
+            reloadedAt4.front().hit_edge.b == w4.hit_edge.b &&
+            reloadedAt4.front().terminating_edge.a == w4.terminating_edge.a &&
+            reloadedAt4.front().terminating_edge.b == w4.terminating_edge.b &&
+            reloadedAt4.front().on_result_edge == w4.on_result_edge &&
+            sameResultRef,
+        "reopened witness retains exact point, original edges and visibility");
+
+  const std::string witnessJson = cutpoly::witnessesToJson(at4, false);
+  check(witnessJson.find("hit_edge") != std::string::npos &&
+            witnessJson.find("terminating_edge") != std::string::npos &&
+            witnessJson.find("2/5") != std::string::npos &&
+            witnessJson.find("on_result_edge") != std::string::npos,
+        "witness JSON exposes both original edges, exact parameter and visibility");
+
+  const auto viaRequest = engine.inspectTContacts(unionRequest, p8);
+  check(viaRequest.size() == 1 &&
+            viaRequest.front().terminating_edge.edge == 2 &&
+            viaRequest.front().terminating_edge.a == cutpoly::IntPoint{8, -5} &&
+            viaRequest.front().terminating_edge.b == cutpoly::IntPoint{8, 0} &&
+            viaRequest.front().terminating_edge.contact_at_b,
+        "Engine::inspectTContacts queries a request directly with exact point");
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +385,7 @@ int main() {
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();
+  tContactWitnesses();
   if (failures != 0) {
     std::cerr << failures << " test assertions failed\n";
     return 1;

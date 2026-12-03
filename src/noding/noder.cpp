@@ -30,6 +30,10 @@ struct PairIntersection {
   std::vector<RationalPoint> points;
   std::optional<ContactKind> contact_kind;
   std::optional<RationalPoint> overlap_end;
+  // For a non-parallel pair, whether the intersection is an endpoint of the
+  // first/second source segment (exact parameter comparisons).
+  bool first_at_endpoint{false};
+  bool second_at_endpoint{false};
 };
 
 PairIntersection intersect(const SourceSegment& first,
@@ -78,6 +82,12 @@ PairIntersection intersect(const SourceSegment& first,
     } else {
       result.contact_kind = ContactKind::EndpointTouch;
     }
+    // Canonicalize endpoint orientation so swapping the two source edges (or
+    // the input layers) never flips the recorded overlap direction.
+    if (result.points.size() > 1 && pointLess(result.points[1], result.points[0])) {
+      std::swap(result.points[0], result.points[1]);
+      result.overlap_end = result.points.back();
+    }
     return result;
   }
 
@@ -96,6 +106,8 @@ PairIntersection intersect(const SourceSegment& first,
   result.points.push_back(point);
   const bool t_endpoint = t == zero || t == one;
   const bool u_endpoint = u == zero || u == one;
+  result.first_at_endpoint = t_endpoint;
+  result.second_at_endpoint = u_endpoint;
   if (!t_endpoint && !u_endpoint) {
     result.contact_kind = ContactKind::ProperCrossing;
   } else if (t_endpoint != u_endpoint) {
@@ -160,6 +172,7 @@ NodingResult node(const Request& request) {
   }
 
   std::set<std::string> contact_keys;
+  std::set<std::string> observation_keys;
   for (std::size_t i = 0; i < result.sources.size(); ++i) {
     for (std::size_t j = i + 1; j < result.sources.size(); ++j) {
       const auto& first = result.sources[i];
@@ -187,6 +200,31 @@ NodingResult node(const Request& request) {
         if (contact_keys.insert(key).second) {
           result.contacts.push_back({*found.contact_kind, found.points.front(),
                                      found.overlap_end, i, j});
+        }
+      }
+      if (found.contact_kind == ContactKind::TJunction) {
+        // Role is derived purely from exact endpoint/interior parameters, never
+        // from pair enumeration order, so swapping layers or reversing rings
+        // keeps hit vs terminating assignment stable.
+        std::size_t hit_source = 0;
+        std::size_t terminating_source = 0;
+        if (found.first_at_endpoint && !found.second_at_endpoint) {
+          terminating_source = first.id;
+          hit_source = second.id;
+        } else if (!found.first_at_endpoint && found.second_at_endpoint) {
+          hit_source = first.id;
+          terminating_source = second.id;
+        } else {
+          // Defensive: a T classification must have exactly one endpoint side.
+          continue;
+        }
+        const RationalPoint& point = found.points.front();
+        const std::string obs_key = pointKey(point) + "#h" +
+                                    std::to_string(hit_source) + "#t" +
+                                    std::to_string(terminating_source);
+        if (observation_keys.insert(obs_key).second) {
+          result.t_observations.push_back(
+              {point, hit_source, terminating_source, obs_key});
         }
       }
     }

@@ -289,6 +289,166 @@ std::string decimal(const Rational& value) {
   return out.str();
 }
 
+std::string exactPointJson(const RationalPoint& point) {
+  std::ostringstream out;
+  out << "[\"" << point.x.str() << "\",\"" << point.y.str() << "\"]";
+  return out.str();
+}
+
+std::string sourceEdgeRefToJson(const SourceEdgeRef& ref, bool pretty, int depth) {
+  std::ostringstream out;
+  out << "{" << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"layer\":" << ref.layer << ","
+      << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"layer_name\":\""
+      << (ref.layer == 0 ? "subject" : "clip") << "\"," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"ring\":" << ref.ring << ","
+      << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"edge\":" << ref.edge << ","
+      << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"a\":[" << ref.a.x << ","
+      << (pretty ? " " : "") << ref.a.y << "]," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"b\":[" << ref.b.x << ","
+      << (pretty ? " " : "") << ref.b.y << "]," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"contact_t\":[\""
+      << ref.contact_t.str() << "\"]," << newline(pretty);
+  const char* contact_at = ref.contact_at_a   ? "a"
+                           : ref.contact_at_b ? "b"
+                                              : "interior";
+  out << indent(pretty, depth + 1) << "\"contact_at\":\"" << contact_at
+      << "\"," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"contact_at_a\":"
+      << (ref.contact_at_a ? "true" : "false") << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"contact_at_b\":"
+      << (ref.contact_at_b ? "true" : "false") << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"contact_interior\":"
+      << (ref.contact_interior ? "true" : "false") << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"survives_at_contact\":"
+      << (ref.survives_at_contact ? "true" : "false") << newline(pretty);
+  out << indent(pretty, depth) << "}";
+  return out.str();
+}
+
+std::string witnessToJson(const TContactWitness& witness, bool pretty,
+                          int depth) {
+  std::ostringstream out;
+  out << "{" << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"key\":\""
+      << escape(witness.key) << "\"," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"point\":"
+      << exactPointJson(witness.point) << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"hit_edge\":"
+      << sourceEdgeRefToJson(witness.hit_edge, pretty, depth + 1) << ","
+      << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"terminating_edge\":"
+      << sourceEdgeRefToJson(witness.terminating_edge, pretty, depth + 1)
+      << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"on_result_edge\":"
+      << (witness.on_result_edge ? "true" : "false") << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"visible\":"
+      << (witness.on_result_edge ? "true" : "false") << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"status\":\""
+      << (witness.on_result_edge ? "visible_result_edge"
+                                 : "canceled_input_edge")
+      << "\"," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"result_ring\":";
+  if (witness.result_edge.has_value()) {
+    out << witness.result_edge->ring;
+  } else {
+    out << "null";
+  }
+  out << "," << newline(pretty);
+  out << indent(pretty, depth + 1) << "\"result_edge\":";
+  if (witness.result_edge.has_value()) {
+    out << witness.result_edge->edge;
+  } else {
+    out << "null";
+  }
+  out << newline(pretty) << indent(pretty, depth) << "}";
+  return out.str();
+}
+
+void writeWitnessesArray(std::ostream& out,
+                         const std::vector<TContactWitness>& witnesses,
+                         bool pretty, int array_indent) {
+  out << "[";
+  for (std::size_t i = 0; i < witnesses.size(); ++i) {
+    if (pretty) out << "\n" << indent(pretty, array_indent + 1);
+    out << witnessToJson(witnesses[i], pretty, array_indent + 1);
+    if (i + 1 != witnesses.size()) out << ",";
+  }
+  if (pretty && !witnesses.empty()) out << "\n" << indent(pretty, array_indent);
+  out << "]";
+}
+
+Rational parseRationalText(const std::string& text) {
+  const std::size_t slash = text.find('/');
+  if (slash == std::string::npos) {
+    BigInt value;
+    std::istringstream stream(text);
+    stream >> value;
+    return Rational(std::move(value), BigInt(1));
+  }
+  BigInt numerator;
+  BigInt denominator;
+  std::istringstream numerator_stream(text.substr(0, slash));
+  std::istringstream denominator_stream(text.substr(slash + 1));
+  numerator_stream >> numerator;
+  denominator_stream >> denominator;
+  return Rational(std::move(numerator), std::move(denominator));
+}
+
+RationalPoint parseExactPoint(const Json& value) {
+  const auto& coordinates = value.array();
+  if (coordinates.size() != 2) {
+    throw std::invalid_argument("exact point must contain x and y");
+  }
+  return {parseRationalText(coordinates[0].string()),
+          parseRationalText(coordinates[1].string())};
+}
+
+bool jsonBool(const Json& value) {
+  return std::holds_alternative<bool>(value.value) &&
+         std::get<bool>(value.value);
+}
+
+SourceEdgeRef parseSourceEdgeRef(const Json& value) {
+  const auto& object = value.object();
+  SourceEdgeRef ref;
+  ref.layer = static_cast<std::size_t>(required(object, "layer").integer());
+  ref.ring = static_cast<std::size_t>(required(object, "ring").integer());
+  ref.edge = static_cast<std::size_t>(required(object, "edge").integer());
+  const auto& a = required(object, "a").array();
+  const auto& b = required(object, "b").array();
+  ref.a = {a[0].integer(), a[1].integer()};
+  ref.b = {b[0].integer(), b[1].integer()};
+  ref.contact_t =
+      parseRationalText(required(object, "contact_t").array()[0].string());
+  ref.contact_at_a = jsonBool(required(object, "contact_at_a"));
+  ref.contact_at_b = jsonBool(required(object, "contact_at_b"));
+  ref.contact_interior = jsonBool(required(object, "contact_interior"));
+  ref.survives_at_contact = jsonBool(required(object, "survives_at_contact"));
+  return ref;
+}
+
+TContactWitness parseWitness(const Json& value) {
+  const auto& object = value.object();
+  TContactWitness witness;
+  witness.key = required(object, "key").string();
+  witness.point = parseExactPoint(required(object, "point"));
+  witness.hit_edge = parseSourceEdgeRef(required(object, "hit_edge"));
+  witness.terminating_edge =
+      parseSourceEdgeRef(required(object, "terminating_edge"));
+  witness.on_result_edge = jsonBool(required(object, "on_result_edge"));
+  const Json& result_ring = required(object, "result_ring");
+  if (!std::holds_alternative<std::nullptr_t>(result_ring.value)) {
+    witness.result_edge = ResultEdgeRef{
+        static_cast<std::size_t>(result_ring.integer()),
+        static_cast<std::size_t>(required(object, "result_edge").integer())};
+  }
+  return witness;
+}
+
 }  // namespace
 
 Request requestFromJson(const std::string& text) {
@@ -377,8 +537,99 @@ std::string resultToJson(const Result& result, bool pretty) {
     }
     out << "}";
   }
-  out << "]" << newline(pretty) << "}";
+  out << "]," << newline(pretty)
+      << indent(pretty, 1) << "\"t_witnesses\"" << separator(pretty);
+  writeWitnessesArray(out, result.t_witnesses, pretty, 1);
+  out << "," << newline(pretty)
+      << indent(pretty, 1) << "\"witnesses\"" << separator(pretty);
+  writeWitnessesArray(out, result.t_witnesses, pretty, 1);
+  out << newline(pretty) << "}";
   return out.str();
+}
+
+std::string witnessesToJson(const std::vector<TContactWitness>& witnesses,
+                            bool pretty) {
+  std::ostringstream out;
+  writeWitnessesArray(out, witnesses, pretty, 0);
+  return out.str();
+}
+
+Result resultFromJson(const std::string& text) {
+  const Json parsed = Parser(text).parse();
+  const auto& object = parsed.object();
+  Result result;
+  result.operation = parseOperation(required(object, "operation").string());
+  result.subject_fill = parseFillRule(required(object, "subject_fill").string());
+  result.clip_fill = parseFillRule(required(object, "clip_fill").string());
+  result.digest = required(object, "digest").string();
+
+  for (const auto& receipt : required(object, "receipts").array()) {
+    result.receipts.push_back(receipt.string());
+  }
+
+  const auto& statistics = required(object, "statistics").object();
+  result.statistics.input_rings =
+      static_cast<std::size_t>(required(statistics, "input_rings").integer());
+  result.statistics.input_segments =
+      static_cast<std::size_t>(required(statistics, "input_segments").integer());
+  result.statistics.candidate_pairs =
+      static_cast<std::size_t>(required(statistics, "candidate_pairs").integer());
+  result.statistics.exact_intersections =
+      static_cast<std::size_t>(required(statistics, "exact_intersections").integer());
+  result.statistics.atomic_edges =
+      static_cast<std::size_t>(required(statistics, "atomic_edges").integer());
+  result.statistics.selected_edges =
+      static_cast<std::size_t>(required(statistics, "selected_edges").integer());
+  result.statistics.output_rings =
+      static_cast<std::size_t>(required(statistics, "output_rings").integer());
+
+  for (const auto& ring_value : required(object, "rings").array()) {
+    const auto& ring_object = ring_value.object();
+    OutputRing ring;
+    ring.hole = jsonBool(required(ring_object, "hole"));
+    const Json& parent = required(ring_object, "parent");
+    if (!std::holds_alternative<std::nullptr_t>(parent.value)) {
+      ring.parent = static_cast<std::size_t>(parent.integer());
+    }
+    ring.signed_double_area =
+        parseRationalText(required(ring_object, "signed_double_area").string());
+    for (const auto& point_value : required(ring_object, "points").array()) {
+      const auto& exact = required(point_value.object(), "exact").array();
+      ring.points.push_back(
+          {parseRationalText(exact[0].string()),
+           parseRationalText(exact[1].string())});
+    }
+    result.rings.push_back(std::move(ring));
+  }
+
+  for (const auto& contact_value : required(object, "contacts").array()) {
+    const auto& contact_object = contact_value.object();
+    Contact contact;
+    contact.kind = parseContactKind(required(contact_object, "kind").string());
+    contact.point = parseExactPoint(required(contact_object, "point"));
+    const auto overlap = contact_object.find("overlap_end");
+    if (overlap != contact_object.end()) {
+      contact.overlap_end = parseExactPoint(overlap->second);
+    }
+    result.contacts.push_back(std::move(contact));
+  }
+
+  // Prefer the canonical key; accept the short alias written by older or
+  // alternate producers.
+  const auto witnesses_it = object.find("t_witnesses");
+  const Json* witnesses_value = nullptr;
+  if (witnesses_it != object.end()) {
+    witnesses_value = &witnesses_it->second;
+  } else {
+    const auto alias_it = object.find("witnesses");
+    if (alias_it != object.end()) witnesses_value = &alias_it->second;
+  }
+  if (witnesses_value != nullptr) {
+    for (const auto& witness_value : witnesses_value->array()) {
+      result.t_witnesses.push_back(parseWitness(witness_value));
+    }
+  }
+  return result;
 }
 
 std::string verificationToJson(const VerificationReport& report, bool pretty) {

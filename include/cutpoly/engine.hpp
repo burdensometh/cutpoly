@@ -38,11 +38,20 @@ class Engine {
   [[nodiscard]] VerificationReport verify(const Request& request,
                                           const Result& result,
                                           std::size_t grid_resolution = 48) const;
+  // Runs the overlay and returns every T-contact witness at the exact point.
+  [[nodiscard]] std::vector<TContactWitness> inspectTContacts(
+      const Request& request, const RationalPoint& point) const;
 };
 
 [[nodiscard]] Request requestFromJson(const std::string& text);
 [[nodiscard]] std::string requestToJson(const Request& request, bool pretty = true);
+[[nodiscard]] Result resultFromJson(const std::string& text);
 [[nodiscard]] std::string resultToJson(const Result& result, bool pretty = true);
+[[nodiscard]] std::string witnessesToJson(
+    const std::vector<TContactWitness>& witnesses, bool pretty = true);
+// Exact (Rational) lookup of persisted T-contact witnesses at a point.
+[[nodiscard]] std::vector<TContactWitness> findTContactWitnesses(
+    const Result& result, const RationalPoint& point);
 [[nodiscard]] std::string verificationToJson(const VerificationReport& report,
                                              bool pretty = true);
 [[nodiscard]] Request readLegacyV1(const std::string& text);
