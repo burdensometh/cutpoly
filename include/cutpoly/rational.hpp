@@ -45,8 +45,13 @@ struct RationalPoint {
 };
 
 [[nodiscard]] std::string pointKey(const RationalPoint& point);
+[[nodiscard]] std::string ringIdentity(const std::vector<RationalPoint>& ring);
+[[nodiscard]] bool sameRingGeometry(const std::vector<RationalPoint>& first,
+                                    const std::vector<RationalPoint>& second);
 [[nodiscard]] Rational cross(const RationalPoint& a, const RationalPoint& b,
                              const RationalPoint& c);
 [[nodiscard]] Rational signedDoubleArea(const std::vector<RationalPoint>& ring);
+[[nodiscard]] bool ringContainsPoint(const std::vector<RationalPoint>& ring,
+                                     const RationalPoint& point);
 
 }  // namespace cutpoly

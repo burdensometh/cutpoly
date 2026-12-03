@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace cutpoly::internal {
 namespace {
@@ -43,26 +44,32 @@ void rotateCanonical(std::vector<RationalPoint>* ring) {
   std::rotate(ring->begin(), best, ring->end());
 }
 
-bool contains(const std::vector<RationalPoint>& ring, long double x,
-              long double y) {
-  bool inside = false;
-  for (std::size_t i = 0; i < ring.size(); ++i) {
-    const auto& a = ring[i];
-    const auto& b = ring[(i + 1) % ring.size()];
-    const long double ax = a.x.toLongDouble();
-    const long double ay = a.y.toLongDouble();
-    const long double bx = b.x.toLongDouble();
-    const long double by = b.y.toLongDouble();
-    if ((ay > y) != (by > y)) {
-      const long double at_x = ax + (y - ay) * (bx - ax) / (by - ay);
-      if (at_x > x) inside = !inside;
-    }
-  }
-  return inside;
-}
-
 long double absArea(const OutputRing& ring) {
   return std::fabs(ring.signed_double_area.toLongDouble());
+}
+
+// A hole is a shell-minus-something nested inside a shell. The direct
+// parent of a hole is the *smallest* shell that contains it. "Contains"
+// here is exact: a hole vertex lies strictly inside its parent shell and,
+// because holes never touch other result boundaries, that vertex is a valid
+// probe. Smaller enclosing shells are preferred even if they are themselves
+// holes' host shells; the smallest enclosing shell is the geometrically
+// direct parent regardless of ordering or distant components.
+bool shellContainsHole(const OutputRing& shell, const OutputRing& hole) {
+  for (const auto& vertex : hole.points) {
+    bool on_shell_boundary = false;
+    for (std::size_t i = 0; i < shell.points.size() && !on_shell_boundary; ++i) {
+      const auto& a = shell.points[i];
+      const auto& b = shell.points[(i + 1) % shell.points.size()];
+      if (cross(a, b, vertex).isZero() &&
+          pointOnSegment(vertex, a, b)) {
+        on_shell_boundary = true;
+      }
+    }
+    if (on_shell_boundary) continue;
+    if (ringContainsPoint(shell.points, vertex)) return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -76,7 +83,8 @@ std::vector<OutputRing> normalize(
     Rational area = signedDoubleArea(ring);
     if (area.isZero()) continue;
     rotateCanonical(&ring);
-    output.push_back({std::move(ring), area.sign() < 0, std::nullopt, area});
+    const std::string id = ringIdentity(ring);
+    output.push_back({std::move(ring), area.sign() < 0, std::nullopt, area, id});
   }
 
   std::sort(output.begin(), output.end(), [](const OutputRing& lhs,
@@ -89,21 +97,22 @@ std::vector<OutputRing> normalize(
     return absArea(lhs) > absArea(rhs);
   });
 
+  // Holes are matched to the smallest enclosing shell. Shells that are
+  // themselves nested inside a hole (solid islands) are still candidate
+  // parents when they enclose the hole's probe point.
   for (std::size_t i = 0; i < output.size(); ++i) {
     if (!output[i].hole) continue;
-    const auto& point = output[i].points.front();
-    const long double x = point.x.toLongDouble();
-    const long double y = point.y.toLongDouble();
+    std::optional<std::size_t> parent;
     long double smallest_area = std::numeric_limits<long double>::infinity();
     for (std::size_t j = 0; j < output.size(); ++j) {
       if (output[j].hole) continue;
-      if (!contains(output[j].points, x, y)) continue;
       const long double candidate_area = absArea(output[j]);
-      if (candidate_area < smallest_area) {
-        smallest_area = candidate_area;
-        output[i].parent = j;
-      }
+      if (candidate_area >= smallest_area) continue;
+      if (!shellContainsHole(output[j], output[i])) continue;
+      smallest_area = candidate_area;
+      parent = j;
     }
+    output[i].parent = parent;
   }
   return output;
 }

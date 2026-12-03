@@ -45,6 +45,11 @@ struct OutputRing {
   bool hole{false};
   std::optional<std::size_t> parent;
   Rational signed_double_area;
+  // Content-derived stable identifier. Independent of ring ordering,
+  // starting vertex, winding direction, input traversal, and unrelated
+  // components. Equal geometry => equal id; a changed boundary only
+  // changes the id of the ring whose boundary changed.
+  std::string id;
 };
 
 struct Statistics {

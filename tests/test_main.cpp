@@ -81,6 +81,26 @@ void holeAndTouch() {
   check(!result.rings[0].hole && result.rings[1].hole, "hole orientation is canonical");
   check(result.rings[1].parent == std::optional<std::size_t>(0), "hole parent is shell");
   check(std::fabs(area(result) - 108.0L) < 1e-12L, "hole area is subtracted");
+  check(!result.rings[0].id.empty() && result.rings[0].id != result.rings[1].id,
+        "shell and hole carry distinct stable ids");
+  check(cutpoly::findRingById(result, result.rings[0].id) ==
+            std::optional<std::size_t>(0),
+        "ring id resolves to its own index");
+
+  // Moving only the shell change (keep the hole fixed) must leave the hole id
+  // untouched while the shell id changes.
+  cutpoly::Request moved = request;
+  moved.subject.rings[0][2] = {14, 12};
+  moved.subject.rings[0][3] = {0, 12};
+  const auto moved_result = engine.overlay(moved);
+  bool hole_id_preserved = false;
+  bool shell_id_changed = false;
+  for (const auto& ring : moved_result.rings) {
+    if (ring.hole && ring.id == result.rings[1].id) hole_id_preserved = true;
+    if (!ring.hole && ring.id != result.rings[0].id) shell_id_changed = true;
+  }
+  check(hole_id_preserved, "editing the shell keeps the untouched hole id");
+  check(shell_id_changed, "editing the shell changes only the shell id");
 
   request = {layer({{{0, 0}, {2, 0}, {2, 2}, {0, 2}}}),
              layer({{{2, 0}, {4, 0}, {4, 2}, {2, 2}}}),
@@ -92,6 +112,45 @@ void holeAndTouch() {
     if (contact.kind == cutpoly::ContactKind::CollinearOverlap) overlap = true;
   }
   check(overlap, "shared edge is reported as collinear overlap contact");
+}
+
+void nestedHoleParents() {
+  cutpoly::Engine engine;
+  // One even-odd subject expresses a disc with a hole and a solid island
+  // inside that hole: outer square, middle square (hole), inner square
+  // (island). The hole's direct parent is the outer shell, not the island;
+  // the island is a shell in its own right that encloses no hole.
+  cutpoly::Request request{
+      layer({{{0, 0}, {20, 0}, {20, 20}, {0, 20}},
+             {{4, 4}, {16, 4}, {16, 16}, {4, 16}},
+             {{7, 7}, {10, 7}, {10, 10}, {7, 10}}}),
+      layer({}), cutpoly::Operation::Union};
+  const auto result = engine.overlay(request);
+  check(result.rings.size() == 3, "nested union yields shell, hole, island");
+  bool hole_found = false;
+  bool island_found = false;
+  for (const auto& ring : result.rings) {
+    if (!ring.hole && std::fabs(std::fabs(ring.signed_double_area.toLongDouble()) -
+                               2.0L * 9.0L) < 1e-9L) {
+      island_found = true;
+    }
+  }
+  for (const auto& ring : result.rings) {
+    if (!ring.hole) continue;
+    hole_found = true;
+    check(ring.parent.has_value(), "nested hole still has a parent");
+    if (ring.parent.has_value()) {
+      const auto& parent = result.rings[*ring.parent];
+      check(!parent.hole, "hole parent is a shell");
+      check(std::fabs(std::fabs(parent.signed_double_area.toLongDouble()) -
+                      2.0L * 400.0L) < 1e-9L,
+            "hole's direct parent is the outer shell, not the inner island");
+      check(parent.id != ring.id, "hole and parent have distinct ids");
+    }
+  }
+  check(hole_found, "nested configuration produces a hole");
+  check(island_found, "nested configuration produces an inner island shell");
+  check(engine.verify(request, result, 64).ok, "nested configuration verifies");
 }
 
 void selfIntersectionAndFill() {
@@ -114,6 +173,33 @@ void canonicalAndProtocol() {
   const auto a = engine.overlay(first);
   const auto b = engine.overlay(rotated);
   check(a.digest == b.digest, "rotated and reversed equivalent input has stable digest");
+  check(a.rings.size() == 1 && a.rings[0].id == b.rings[0].id,
+        "rotated equivalent input keeps the same ring id");
+
+  // A new, far-away component must not disturb the existing component's id.
+  cutpoly::Request distant = first;
+  distant.subject.rings.push_back({{1000, 1000}, {1004, 1000}, {1004, 1004}, {1000, 1004}});
+  const auto with_distant = engine.overlay(distant);
+  bool original_preserved = false;
+  for (const auto& ring : with_distant.rings) {
+    if (ring.id == a.rings[0].id) original_preserved = true;
+  }
+  check(original_preserved, "adding a distant component keeps existing ring id");
+
+  // Snapshot round-trip: ids survive re-opening and resolve to the same
+  // exact geometry.
+  const std::string snapshot = cutpoly::resultToJson(a, false);
+  const auto reopened = cutpoly::resultFromJson(snapshot);
+  check(reopened.rings.size() == a.rings.size(), "reopened snapshot keeps ring count");
+  for (const auto& ring : a.rings) {
+    const auto* recovered = cutpoly::ringById(reopened, ring.id);
+    check(recovered != nullptr, "reopened snapshot resolves ring id");
+    if (recovered != nullptr) {
+      check(cutpoly::sameRingGeometry(recovered->points, ring.points),
+            "reopened snapshot id yields the same geometry");
+      check(recovered->hole == ring.hole, "reopened snapshot keeps hole flag");
+    }
+  }
 
   const std::string json = cutpoly::requestToJson(first, false);
   const auto parsed = cutpoly::requestFromJson(json);
@@ -163,6 +249,7 @@ int main() {
   rectangles();
   rationalCrossing();
   holeAndTouch();
+  nestedHoleParents();
   selfIntersectionAndFill();
   canonicalAndProtocol();
   largeIntegers();

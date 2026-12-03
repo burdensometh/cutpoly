@@ -4,6 +4,7 @@
 #include <cctype>
 #include <iomanip>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <variant>
@@ -43,6 +44,12 @@ struct Json {
       throw std::invalid_argument("expected JSON integer");
     }
     return std::get<std::int64_t>(value);
+  }
+  [[nodiscard]] bool boolean() const {
+    if (!std::holds_alternative<bool>(value)) {
+      throw std::invalid_argument("expected JSON boolean");
+    }
+    return std::get<bool>(value);
   }
 };
 
@@ -289,6 +296,32 @@ std::string decimal(const Rational& value) {
   return out.str();
 }
 
+std::optional<std::int64_t> optionalInteger(const JsonObject& object,
+                                            const std::string& key) {
+  const auto found = object.find(key);
+  if (found == object.end() || std::holds_alternative<std::nullptr_t>(found->second.value)) {
+    return std::nullopt;
+  }
+  return found->second.integer();
+}
+
+Rational rationalFromString(const std::string& text, const std::string& what) {
+  BigInt numerator;
+  BigInt denominator = 1;
+  const std::size_t slash = text.find('/');
+  try {
+    if (slash == std::string::npos) {
+      numerator = BigInt(text);
+    } else {
+      numerator = BigInt(text.substr(0, slash));
+      denominator = BigInt(text.substr(slash + 1));
+    }
+  } catch (const std::exception&) {
+    throw std::invalid_argument("invalid exact rational for " + what + ": " + text);
+  }
+  return Rational(numerator, denominator);
+}
+
 }  // namespace
 
 Request requestFromJson(const std::string& text) {
@@ -318,7 +351,7 @@ std::string requestToJson(const Request& request, bool pretty) {
 std::string resultToJson(const Result& result, bool pretty) {
   std::ostringstream out;
   out << "{" << newline(pretty)
-      << indent(pretty, 1) << "\"version\"" << separator(pretty) << "2,"
+      << indent(pretty, 1) << "\"version\"" << separator(pretty) << "3,"
       << newline(pretty)
       << indent(pretty, 1) << "\"operation\"" << separator(pretty) << "\""
       << toString(result.operation) << "\"," << newline(pretty)
@@ -347,11 +380,14 @@ std::string resultToJson(const Result& result, bool pretty) {
   if (!result.rings.empty()) out << newline(pretty);
   for (std::size_t i = 0; i < result.rings.size(); ++i) {
     const auto& ring = result.rings[i];
-    out << indent(pretty, 2) << "{\"hole\":" << (ring.hole ? "true" : "false")
+    out << indent(pretty, 2) << "{\"id\":\"" << escape(ring.id)
+        << "\",\"hole\":" << (ring.hole ? "true" : "false")
         << ",\"parent\":";
     if (ring.parent.has_value()) out << *ring.parent;
     else out << "null";
-    out << ",\"signed_double_area\":\"" << ring.signed_double_area.str()
+    out << ",\"parent_id\":\"";
+    if (ring.parent.has_value()) out << escape(result.rings[*ring.parent].id);
+    out << "\",\"signed_double_area\":\"" << ring.signed_double_area.str()
         << "\",\"points\":[";
     for (std::size_t j = 0; j < ring.points.size(); ++j) {
       if (j != 0) out << ",";
@@ -406,6 +442,57 @@ std::string verificationToJson(const VerificationReport& report, bool pretty) {
   }
   out << "]" << newline(pretty) << "}";
   return out.str();
+}
+
+Result resultFromJson(const std::string& text) {
+  const Json parsed = Parser(text).parse();
+  const auto& object = parsed.object();
+  Result result;
+  result.operation = parseOperation(required(object, "operation").string());
+  result.subject_fill = parseFillRule(required(object, "subject_fill").string());
+  result.clip_fill = parseFillRule(required(object, "clip_fill").string());
+  result.digest = required(object, "digest").string();
+  const auto& rings = required(object, "rings").array();
+  for (const auto& ring_value : rings) {
+    const auto& ring_object = ring_value.object();
+    OutputRing ring;
+    ring.hole = required(ring_object, "hole").boolean();
+    ring.parent = optionalInteger(ring_object, "parent");
+    ring.signed_double_area =
+        rationalFromString(required(ring_object, "signed_double_area").string(),
+                           "signed_double_area");
+    const auto& id = ring_object.find("id");
+    if (id != ring_object.end()) ring.id = id->second.string();
+    const auto& points = required(ring_object, "points").array();
+    for (const auto& point_value : points) {
+      const auto& point_object = point_value.object();
+      const auto& exact = required(point_object, "exact").array();
+      if (exact.size() != 2) {
+        throw std::invalid_argument("exact point must contain two rationals");
+      }
+      ring.points.push_back(
+          {rationalFromString(exact[0].string(), "x"),
+           rationalFromString(exact[1].string(), "y")});
+    }
+    if (ring.id.empty()) ring.id = ringIdentity(ring.points);
+    result.rings.push_back(std::move(ring));
+  }
+  result.statistics.output_rings = result.rings.size();
+  return result;
+}
+
+std::optional<std::size_t> findRingById(const Result& result,
+                                        const std::string& id) {
+  for (std::size_t i = 0; i < result.rings.size(); ++i) {
+    if (result.rings[i].id == id) return i;
+  }
+  return std::nullopt;
+}
+
+const OutputRing* ringById(const Result& result, const std::string& id) {
+  const auto index = findRingById(result, id);
+  if (!index.has_value()) return nullptr;
+  return &result.rings[*index];
 }
 
 }  // namespace cutpoly

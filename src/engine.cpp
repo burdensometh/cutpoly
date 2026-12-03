@@ -13,13 +13,22 @@ void maybeInterrupt(const char* phase) {
   }
 }
 
+// Digest payload keyed by content-derived ring ids and *parent ids*, never by
+// positional indices, so the digest is invariant to component ordering and
+// reordering must not perturb values the identity scheme guarantees.
 std::string canonicalPayload(const Result& result) {
   std::string payload = toString(result.operation) + "|" +
                         toString(result.subject_fill) + "|" +
                         toString(result.clip_fill);
   for (const auto& ring : result.rings) {
     payload += ring.hole ? "|H:" : "|S:";
-    payload += ring.parent.has_value() ? std::to_string(*ring.parent) : "-";
+    payload += ring.id;
+    if (ring.hole && ring.parent.has_value()) {
+      payload += "|p:";
+      payload += result.rings[*ring.parent].id;
+    } else {
+      payload += "|p:-";
+    }
     for (const auto& point : ring.points) payload += ";" + pointKey(point);
   }
   return payload;

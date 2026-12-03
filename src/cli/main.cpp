@@ -57,6 +57,7 @@ void usage() {
             << "  cutpoly validate <request.json> [grid-resolution]\n"
             << "  cutpoly inspect <request.json> --point <x> <y>\n"
             << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
+            << "  cutpoly ring <result-snapshot.json> --id <ring-id>\n"
             << "  cutpoly benchmark <size>\n";
 }
 
@@ -94,6 +95,26 @@ int main(int argc, char** argv) {
                 << (location.on_subject_boundary ? "true" : "false")
                 << ",\"on_clip_boundary\":"
                 << (location.on_clip_boundary ? "true" : "false") << "}\n";
+      return 0;
+    }
+    if (command == "ring" && argc == 5 && std::string(argv[3]) == "--id") {
+      const auto result = cutpoly::resultFromJson(readFile(argv[2]));
+      const auto* ring = cutpoly::ringById(result, argv[4]);
+      if (ring == nullptr) {
+        std::cout << "{\"found\":false,\"id\":\"" << argv[4] << "\"}\n";
+        return 1;
+      }
+      std::cout << "{\"found\":true,\"id\":\"" << ring->id << "\",\"hole\":"
+                << (ring->hole ? "true" : "false") << ",\"parent_id\":\""
+                << (ring->parent.has_value() ? result.rings[*ring->parent].id : "")
+                << "\",\"signed_double_area\":\"" << ring->signed_double_area.str()
+                << "\",\"points\":[";
+      for (std::size_t i = 0; i < ring->points.size(); ++i) {
+        if (i != 0) std::cout << ",";
+        std::cout << "[\"" << ring->points[i].x.str() << "\",\""
+                  << ring->points[i].y.str() << "\"]";
+      }
+      std::cout << "]}\n";
       return 0;
     }
     if (command == "convert" && argc == 4) {
