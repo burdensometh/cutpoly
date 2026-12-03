@@ -12,6 +12,7 @@ add_library(cutpoly_lib
   src/geometry/rational.cpp
   src/geometry/predicates.cpp
   src/noding/noder.cpp
+  src/noding/spatial_index.cpp
   src/classify/fill.cpp
   src/topology/overlay.cpp
   src/normalize/normalize.cpp

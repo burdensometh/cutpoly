@@ -1,0 +1,19 @@
+Start testing: Dec 03 18:52 UTC
+----------------------------------------------------------
+1/1 Testing: cutpoly_native
+1/1 Test: cutpoly_native
+Command: "/workspace/68-cutpoly-CP13/build/cutpoly_tests"
+Directory: /workspace/68-cutpoly-CP13/build
+"cutpoly_native" start time: Dec 03 18:52 UTC
+Output:
+----------------------------------------------------------
+all cutpoly native assertions passed
+<end of output>
+Test time =  21.12 sec
+----------------------------------------------------------
+Test Passed.
+"cutpoly_native" end time: Dec 03 18:52 UTC
+"cutpoly_native" time elapsed: 00:00:21
+----------------------------------------------------------
+
+End testing: Dec 03 18:52 UTC

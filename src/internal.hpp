@@ -33,6 +33,22 @@ struct NodingResult {
   std::size_t exact_intersections{};
 };
 
+struct CandidatePair {
+  std::size_t first{};
+  std::size_t second{};
+  friend bool operator==(const CandidatePair&, const CandidatePair&) = default;
+};
+
+// Builds the set of segment pairs that may geometrically intersect. Every
+// geometrically intersecting pair is guaranteed to be present; only pairs with
+// disjoint bounding boxes can be omitted. The returned vector is sorted by
+// (first, second) and contains no duplicates, independent of host hashing.
+[[nodiscard]] std::vector<CandidatePair> buildCandidatePairs(
+    const std::vector<SourceSegment>& segments);
+// Exhaustive reference: every unordered pair of distinct segments.
+[[nodiscard]] std::vector<CandidatePair> buildExhaustiveCandidatePairs(
+    const std::vector<SourceSegment>& segments);
+
 struct DirectedEdge {
   RationalPoint a;
   RationalPoint b;

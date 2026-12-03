@@ -160,34 +160,36 @@ NodingResult node(const Request& request) {
   }
 
   std::set<std::string> contact_keys;
-  for (std::size_t i = 0; i < result.sources.size(); ++i) {
-    for (std::size_t j = i + 1; j < result.sources.size(); ++j) {
-      const auto& first = result.sources[i];
-      const auto& second = result.sources[j];
-      if (first.layer == second.layer && first.ring == second.ring) {
-        const auto ring_size = (first.layer == 0 ? request.subject : request.clip)
-                                   .rings[first.ring]
-                                   .size();
-        const auto distance = first.edge > second.edge ? first.edge - second.edge
-                                                        : second.edge - first.edge;
-        if (distance == 1 || distance + 1 == ring_size) continue;
-      }
-      ++result.candidate_pairs;
-      const PairIntersection found = intersect(first, second);
-      if (found.points.empty()) continue;
-      ++result.exact_intersections;
-      for (const auto& point : found.points) {
-        split_points[i].push_back(point);
-        split_points[j].push_back(point);
-      }
-      if (found.contact_kind.has_value()) {
-        std::string key = std::to_string(static_cast<int>(*found.contact_kind)) + ":" +
-                          pointKey(found.points.front());
-        if (found.overlap_end.has_value()) key += ":" + pointKey(*found.overlap_end);
-        if (contact_keys.insert(key).second) {
-          result.contacts.push_back({*found.contact_kind, found.points.front(),
-                                     found.overlap_end, i, j});
-        }
+  const std::vector<CandidatePair> candidate_pairs =
+      buildCandidatePairs(result.sources);
+  for (const auto& pair : candidate_pairs) {
+    const std::size_t i = pair.first;
+    const std::size_t j = pair.second;
+    const auto& first = result.sources[i];
+    const auto& second = result.sources[j];
+    if (first.layer == second.layer && first.ring == second.ring) {
+      const auto ring_size = (first.layer == 0 ? request.subject : request.clip)
+                                 .rings[first.ring]
+                                 .size();
+      const auto distance = first.edge > second.edge ? first.edge - second.edge
+                                                     : second.edge - first.edge;
+      if (distance == 1 || distance + 1 == ring_size) continue;
+    }
+    ++result.candidate_pairs;
+    const PairIntersection found = intersect(first, second);
+    if (found.points.empty()) continue;
+    ++result.exact_intersections;
+    for (const auto& point : found.points) {
+      split_points[i].push_back(point);
+      split_points[j].push_back(point);
+    }
+    if (found.contact_kind.has_value()) {
+      std::string key = std::to_string(static_cast<int>(*found.contact_kind)) + ":" +
+                        pointKey(found.points.front());
+      if (found.overlap_end.has_value()) key += ":" + pointKey(*found.overlap_end);
+      if (contact_keys.insert(key).second) {
+        result.contacts.push_back({*found.contact_kind, found.points.front(),
+                                   found.overlap_end, i, j});
       }
     }
   }
