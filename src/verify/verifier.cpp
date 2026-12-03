@@ -5,7 +5,8 @@
 
 namespace cutpoly::internal {
 
-VerificationReport verifyResult(const Request& request, const Result& result,
+VerificationReport verifyResult(const WorkingRequest& request,
+                                const Result& result,
                                 std::size_t grid_resolution) {
   VerificationReport report;
   std::set<std::string> directed_edges;

@@ -17,6 +17,16 @@ std::string canonicalPayload(const Result& result) {
   std::string payload = toString(result.operation) + "|" +
                         toString(result.subject_fill) + "|" +
                         toString(result.clip_fill);
+  if (result.projection.has_value()) {
+    const Projection& projection = *result.projection;
+    payload += "|PROJ:" + toString(projection.source) + ">" +
+               toString(projection.source == ProjectionLayer::Subject
+                            ? ProjectionLayer::Clip
+                            : ProjectionLayer::Subject) +
+               "|s=" + projection.scale.str() +
+               "|tx=" + projection.translate_x.str() +
+               "|ty=" + projection.translate_y.str();
+  }
   for (const auto& ring : result.rings) {
     payload += ring.hole ? "|H:" : "|S:";
     payload += ring.parent.has_value() ? std::to_string(*ring.parent) : "-";
@@ -36,7 +46,13 @@ Result Engine::overlay(const Request& request) const {
   result.receipts.push_back("parsed");
   maybeInterrupt("parsed");
 
-  internal::NodingResult noding = internal::node(request);
+  // Everything downstream runs in the single exact target coordinate frame:
+  // the unprojected layer's native coordinates, with the source layer mapped
+  // by its rational affine projection.
+  internal::WorkingRequest working = internal::buildWorkingRequest(request);
+  result.projection = working.projection;
+
+  internal::NodingResult noding = internal::node(working);
   result.statistics.input_segments = noding.sources.size();
   result.statistics.candidate_pairs = noding.candidate_pairs;
   result.statistics.exact_intersections = noding.exact_intersections;
@@ -45,7 +61,7 @@ Result Engine::overlay(const Request& request) const {
   result.receipts.push_back("noded");
   maybeInterrupt("noded");
 
-  internal::SelectionResult selection = internal::selectBoundary(request, noding);
+  internal::SelectionResult selection = internal::selectBoundary(working, noding);
   result.statistics.selected_edges = selection.edges.size();
   result.receipts.push_back("selected");
   maybeInterrupt("selected");
@@ -61,11 +77,33 @@ Result Engine::overlay(const Request& request) const {
 
 PointLocation Engine::inspect(const Request& request, long double x,
                               long double y) const {
+  const internal::WorkingRequest working = internal::buildWorkingRequest(request);
   PointLocation location;
-  location.subject_inside =
-      internal::pointInLayer(request.subject, x, y, &location.on_subject_boundary);
-  location.clip_inside =
-      internal::pointInLayer(request.clip, x, y, &location.on_clip_boundary);
+  bool subject_boundary = false;
+  bool clip_boundary = false;
+  location.subject_inside = internal::pointInRationalLayerFloating(
+      working.subject, x, y, &subject_boundary);
+  location.clip_inside = internal::pointInRationalLayerFloating(
+      working.clip, x, y, &clip_boundary);
+  location.on_subject_boundary = subject_boundary;
+  location.on_clip_boundary = clip_boundary;
+  location.result_inside = internal::booleanValue(
+      request.operation, location.subject_inside, location.clip_inside);
+  return location;
+}
+
+PointLocation Engine::inspect(const Request& request,
+                              const RationalPoint& point) const {
+  const internal::WorkingRequest working = internal::buildWorkingRequest(request);
+  PointLocation location;
+  bool subject_boundary = false;
+  bool clip_boundary = false;
+  location.subject_inside = internal::pointInRationalLayerExact(
+      working.subject, point, &subject_boundary);
+  location.clip_inside = internal::pointInRationalLayerExact(
+      working.clip, point, &clip_boundary);
+  location.on_subject_boundary = subject_boundary;
+  location.on_clip_boundary = clip_boundary;
   location.result_inside = internal::booleanValue(
       request.operation, location.subject_inside, location.clip_inside);
   return location;
@@ -73,7 +111,8 @@ PointLocation Engine::inspect(const Request& request, long double x,
 
 VerificationReport Engine::verify(const Request& request, const Result& result,
                                   std::size_t grid_resolution) const {
-  return internal::verifyResult(request, result, grid_resolution);
+  const internal::WorkingRequest working = internal::buildWorkingRequest(request);
+  return internal::verifyResult(working, result, grid_resolution);
 }
 
 std::string toString(FillRule rule) {
@@ -114,6 +153,16 @@ std::string toString(ContactKind kind) {
       return "t_junction";
     case ContactKind::CollinearOverlap:
       return "collinear_overlap";
+  }
+  return "unknown";
+}
+
+std::string toString(ProjectionLayer layer) {
+  switch (layer) {
+    case ProjectionLayer::Subject:
+      return "subject";
+    case ProjectionLayer::Clip:
+      return "clip";
   }
   return "unknown";
 }

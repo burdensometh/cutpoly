@@ -7,10 +7,6 @@
 namespace cutpoly::internal {
 namespace {
 
-RationalPoint asRational(const IntPoint& point) {
-  return {Rational(point.x), Rational(point.y)};
-}
-
 bool pointLess(const RationalPoint& lhs, const RationalPoint& rhs) {
   if (lhs.x != rhs.x) return lhs.x < rhs.x;
   return lhs.y < rhs.y;
@@ -21,58 +17,68 @@ std::string edgeKey(const RationalPoint& first, const RationalPoint& second) {
   return pointKey(first) + "|" + pointKey(second);
 }
 
-BigInt crossVector(const BigInt& ax, const BigInt& ay, const BigInt& bx,
-                   const BigInt& by) {
-  return ax * by - ay * bx;
-}
-
 struct PairIntersection {
   std::vector<RationalPoint> points;
   std::optional<ContactKind> contact_kind;
   std::optional<RationalPoint> overlap_end;
 };
 
+// Exact segment intersection over canonical Rational coordinates. Every
+// endpoint of a projected layer is already an exact rational affine image of
+// its integer input, so crossings, endpoint contacts and collinear overlaps
+// are decided with rational predicates only: no rounding can turn a nearby
+// but distinct edge into a contact.
 PairIntersection intersect(const SourceSegment& first,
                            const SourceSegment& second) {
-  const BigInt px = first.a.x;
-  const BigInt py = first.a.y;
-  const BigInt rx = BigInt(first.b.x) - first.a.x;
-  const BigInt ry = BigInt(first.b.y) - first.a.y;
-  const BigInt qx = second.a.x;
-  const BigInt qy = second.a.y;
-  const BigInt sx = BigInt(second.b.x) - second.a.x;
-  const BigInt sy = BigInt(second.b.y) - second.a.y;
-  const BigInt qpx = qx - px;
-  const BigInt qpy = qy - py;
-  const BigInt denominator = crossVector(rx, ry, sx, sy);
-  const BigInt qpr = crossVector(qpx, qpy, rx, ry);
+  const RationalPoint& a = first.a;
+  const RationalPoint& b = first.b;
+  const RationalPoint& c = second.a;
+  const RationalPoint& d = second.b;
+
+  const Rational rx = b.x - a.x;
+  const Rational ry = b.y - a.y;
+  const Rational sx = d.x - c.x;
+  const Rational sy = d.y - c.y;
+  const Rational qpx = c.x - a.x;
+  const Rational qpy = c.y - a.y;
+  const Rational denominator = rx * sy - ry * sx;  // cross(r, s)
 
   PairIntersection result;
-  if (denominator == 0) {
-    if (qpr != 0) return result;
-    std::vector<IntPoint> shared;
-    const IntPoint candidates[] = {first.a, first.b, second.a, second.b};
-    for (const auto& candidate : candidates) {
-      if (pointOnSegment(candidate, first.a, first.b) &&
-          pointOnSegment(candidate, second.a, second.b) &&
+  if (denominator.isZero()) {
+    // Parallel lines. Cross(c-a, r) != 0 means the supporting lines differ.
+    const Rational qpr = qpx * ry - qpy * rx;
+    if (!qpr.isZero()) return result;
+
+    // Collinear: keep exactly the endpoints that lie on both closed segments.
+    std::vector<RationalPoint> shared;
+    const RationalPoint candidates[] = {a, b, c, d};
+    for (const RationalPoint& candidate : candidates) {
+      if (pointOnSegment(candidate, a, b) &&
+          pointOnSegment(candidate, c, d) &&
           std::find(shared.begin(), shared.end(), candidate) == shared.end()) {
         shared.push_back(candidate);
       }
     }
     if (shared.empty()) return result;
-    std::sort(shared.begin(), shared.end(), [&](const IntPoint& lhs, const IntPoint& rhs) {
-      const auto dx = BigInt(first.b.x) - first.a.x;
-      const auto dy = BigInt(first.b.y) - first.a.y;
-      if (abs(dx) >= abs(dy)) {
-        if (first.b.x >= first.a.x) return lhs.x < rhs.x;
-        return lhs.x > rhs.x;
-      }
-      if (first.b.y >= first.a.y) return lhs.y < rhs.y;
-      return lhs.y > rhs.y;
-    });
-    result.points.push_back(asRational(shared.front()));
-    if (shared.size() > 1 && shared.front() != shared.back()) {
-      result.points.push_back(asRational(shared.back()));
+
+    // Order the shared points along the first segment's directed axis, using
+    // the dominant coordinate exactly as the integer noder's axis rule.
+    const Rational dx = b.x - a.x;
+    const Rational dy = b.y - a.y;
+    const Rational abs_dx = dx.sign() < 0 ? -dx : dx;
+    const Rational abs_dy = dy.sign() < 0 ? -dy : dy;
+    std::sort(shared.begin(), shared.end(),
+              [&](const RationalPoint& lhs, const RationalPoint& rhs) {
+                if (abs_dx >= abs_dy) {
+                  if (dx.sign() >= 0) return lhs.x < rhs.x;
+                  return lhs.x > rhs.x;
+                }
+                if (dy.sign() >= 0) return lhs.y < rhs.y;
+                return lhs.y > rhs.y;
+              });
+    result.points.push_back(shared.front());
+    if (shared.size() > 1 && !(shared.front() == shared.back())) {
+      result.points.push_back(shared.back());
       result.contact_kind = ContactKind::CollinearOverlap;
       result.overlap_end = result.points.back();
     } else {
@@ -81,18 +87,15 @@ PairIntersection intersect(const SourceSegment& first,
     return result;
   }
 
-  const BigInt t_num = crossVector(qpx, qpy, sx, sy);
-  const BigInt u_num = crossVector(qpx, qpy, rx, ry);
-  const Rational t(t_num, denominator);
-  const Rational u(u_num, denominator);
+  const Rational t_num = qpx * sy - qpy * sx;  // cross(c-a, s)
+  const Rational u_num = qpx * ry - qpy * rx;  // cross(c-a, r)
+  const Rational t = t_num / denominator;
+  const Rational u = u_num / denominator;
   const Rational zero(0);
   const Rational one(1);
   if (t < zero || t > one || u < zero || u > one) return result;
 
-  RationalPoint point{
-      Rational(px, 1) + Rational(rx, 1) * t,
-      Rational(py, 1) + Rational(ry, 1) * t,
-  };
+  RationalPoint point{a.x + rx * t, a.y + ry * t};
   result.points.push_back(point);
   const bool t_endpoint = t == zero || t == one;
   const bool u_endpoint = u == zero || u == one;
@@ -106,57 +109,30 @@ PairIntersection intersect(const SourceSegment& first,
   return result;
 }
 
-void validateRing(const IntRing& ring, const char* layer_name,
-                  std::size_t ring_index) {
-  if (ring.size() < 3) {
-    throw std::invalid_argument(std::string(layer_name) + " ring " +
-                                std::to_string(ring_index) +
-                                " has fewer than three vertices");
-  }
-  std::size_t distinct = 0;
-  for (std::size_t i = 0; i < ring.size(); ++i) {
-    bool first = true;
-    for (std::size_t j = 0; j < i; ++j) {
-      if (ring[j] == ring[i]) {
-        first = false;
-        break;
-      }
-    }
-    if (first) ++distinct;
-  }
-  if (distinct < 3) {
-    throw std::invalid_argument(std::string(layer_name) + " ring " +
-                                std::to_string(ring_index) +
-                                " has fewer than three distinct vertices");
-  }
-}
-
-void appendLayer(const Layer& layer, std::size_t layer_index,
+void appendLayer(const RationalLayer& layer, std::size_t layer_index,
                  std::vector<SourceSegment>* segments) {
   for (std::size_t ring_index = 0; ring_index < layer.rings.size(); ++ring_index) {
     const auto& ring = layer.rings[ring_index];
-    validateRing(ring, layer_index == 0 ? "subject" : "clip", ring_index);
     for (std::size_t edge = 0; edge < ring.size(); ++edge) {
-      const IntPoint a = ring[edge];
-      const IntPoint b = ring[(edge + 1) % ring.size()];
+      const RationalPoint& a = ring[edge];
+      const RationalPoint& b = ring[(edge + 1) % ring.size()];
       if (a == b) continue;
-      segments->push_back(
-          {a, b, layer_index, ring_index, edge, segments->size()});
+      segments->push_back({a, b, layer_index, ring_index, edge, segments->size()});
     }
   }
 }
 
 }  // namespace
 
-NodingResult node(const Request& request) {
+NodingResult node(const WorkingRequest& request) {
   NodingResult result;
   appendLayer(request.subject, 0, &result.sources);
   appendLayer(request.clip, 1, &result.sources);
 
   std::vector<std::vector<RationalPoint>> split_points(result.sources.size());
   for (const auto& source : result.sources) {
-    split_points[source.id].push_back(asRational(source.a));
-    split_points[source.id].push_back(asRational(source.b));
+    split_points[source.id].push_back(source.a);
+    split_points[source.id].push_back(source.b);
   }
 
   std::set<std::string> contact_keys;
@@ -165,9 +141,8 @@ NodingResult node(const Request& request) {
       const auto& first = result.sources[i];
       const auto& second = result.sources[j];
       if (first.layer == second.layer && first.ring == second.ring) {
-        const auto ring_size = (first.layer == 0 ? request.subject : request.clip)
-                                   .rings[first.ring]
-                                   .size();
+        const auto& layer = first.layer == 0 ? request.subject : request.clip;
+        const auto ring_size = layer.rings[first.ring].size();
         const auto distance = first.edge > second.edge ? first.edge - second.edge
                                                         : second.edge - first.edge;
         if (distance == 1 || distance + 1 == ring_size) continue;
@@ -195,15 +170,17 @@ NodingResult node(const Request& request) {
   std::map<std::string, AtomicEdge> atoms;
   for (const auto& source : result.sources) {
     auto& points = split_points[source.id];
+    const Rational dx = source.b.x - source.a.x;
+    const Rational dy = source.b.y - source.a.y;
+    const Rational abs_dx = dx.sign() < 0 ? -dx : dx;
+    const Rational abs_dy = dy.sign() < 0 ? -dy : dy;
     std::sort(points.begin(), points.end(), [&](const RationalPoint& lhs,
                                                 const RationalPoint& rhs) {
-      const BigInt dx = BigInt(source.b.x) - source.a.x;
-      const BigInt dy = BigInt(source.b.y) - source.a.y;
-      if (abs(dx) >= abs(dy)) {
-        if (dx >= 0) return lhs.x < rhs.x;
+      if (abs_dx >= abs_dy) {
+        if (dx.sign() >= 0) return lhs.x < rhs.x;
         return lhs.x > rhs.x;
       }
-      if (dy >= 0) return lhs.y < rhs.y;
+      if (dy.sign() >= 0) return lhs.y < rhs.y;
       return lhs.y > rhs.y;
     });
     points.erase(std::unique(points.begin(), points.end()), points.end());

@@ -9,9 +9,30 @@
 
 namespace cutpoly::internal {
 
+// A layer whose vertices already live in the shared overlay target frame.
+// Integer-only requests are lifted to Rational points with denominator one;
+// a projected source layer carries the exact rational affine image.
+struct RationalLayer {
+  std::vector<std::vector<RationalPoint>> rings;
+  FillRule fill_rule{FillRule::EvenOdd};
+};
+
+struct WorkingRequest {
+  Operation operation{Operation::Intersection};
+  RationalLayer subject;
+  RationalLayer clip;
+  // The resolved projection, copied from the request; nullopt means the raw
+  // integer coordinates are used unchanged.
+  std::optional<Projection> projection;
+};
+
+// Validates the raw integer request and builds the exact target-frame working
+// model. A zero projection scale is rejected here (and at JSON parse time).
+[[nodiscard]] WorkingRequest buildWorkingRequest(const Request& request);
+
 struct SourceSegment {
-  IntPoint a;
-  IntPoint b;
+  RationalPoint a;
+  RationalPoint b;
   std::size_t layer{};
   std::size_t ring{};
   std::size_t edge{};
@@ -56,21 +77,27 @@ struct SelectionResult {
 [[nodiscard]] bool pointInLayerExact(const Layer& layer,
                                      const RationalPoint& point,
                                      bool* boundary = nullptr);
+[[nodiscard]] bool pointInRationalLayerExact(const RationalLayer& layer,
+                                             const RationalPoint& point,
+                                             bool* boundary = nullptr);
+[[nodiscard]] bool pointInRationalLayerFloating(const RationalLayer& layer,
+                                                long double x, long double y,
+                                                bool* boundary = nullptr);
 [[nodiscard]] bool pointInResult(const std::vector<OutputRing>& rings,
                                  long double x, long double y,
                                  bool* boundary = nullptr);
 [[nodiscard]] bool booleanValue(Operation operation, bool subject, bool clip);
-[[nodiscard]] NodingResult node(const Request& request);
-[[nodiscard]] SelectionResult selectBoundary(const Request& request,
+[[nodiscard]] NodingResult node(const WorkingRequest& request);
+[[nodiscard]] SelectionResult selectBoundary(const WorkingRequest& request,
                                              const NodingResult& noding);
 [[nodiscard]] std::vector<std::vector<RationalPoint>> stitch(
     const SelectionResult& selection);
 [[nodiscard]] std::vector<OutputRing> normalize(
     std::vector<std::vector<RationalPoint>> rings);
-[[nodiscard]] VerificationReport verifyResult(const Request& request,
+[[nodiscard]] VerificationReport verifyResult(const WorkingRequest& request,
                                                const Result& result,
                                                std::size_t grid_resolution);
-[[nodiscard]] std::size_t gridDisagreements(const Request& request,
+[[nodiscard]] std::size_t gridDisagreements(const WorkingRequest& request,
                                             const Result& result,
                                             std::size_t resolution,
                                             std::size_t* samples);

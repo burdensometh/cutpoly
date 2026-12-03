@@ -1,0 +1,16 @@
+{
+  "operation": "intersection",
+  "subject": {
+    "fill_rule": "even_odd",
+    "rings": [[[0, 0], [10, 0], [10, 10], [0, 10]]]
+  },
+  "clip": {
+    "fill_rule": "even_odd",
+    "rings": [[[0, 0], [4, 0], [4, 4], [0, 4]]]
+  },
+  "projection": {
+    "layer": "clip",
+    "scale": "5/2",
+    "translate": [0, 0]
+  }
+}

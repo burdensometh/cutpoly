@@ -24,6 +24,11 @@ class Rational {
   [[nodiscard]] long double toLongDouble() const;
   [[nodiscard]] std::string str() const;
 
+  // Parses an exact rational token: an integer ("-12"), a fraction ("3/2",
+  // "-1/4"), or a decimal with optional exponent ("0.5", "1e-3"). No binary
+  // floating point is involved; the token is converted to a canonical Rational.
+  [[nodiscard]] static Rational parseText(const std::string& text);
+
   friend Rational operator+(const Rational& lhs, const Rational& rhs);
   friend Rational operator-(const Rational& lhs, const Rational& rhs);
   friend Rational operator*(const Rational& lhs, const Rational& rhs);

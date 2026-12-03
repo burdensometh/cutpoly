@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(cutpoly_lib
   src/geometry/rational.cpp
   src/geometry/predicates.cpp
+  src/geometry/projection.cpp
   src/noding/noder.cpp
   src/classify/fill.cpp
   src/topology/overlay.cpp
@@ -38,6 +39,18 @@ if(CUTPOLY_BUILD_TESTS)
   target_link_libraries(cutpoly_tests PRIVATE cutpoly_lib)
   target_include_directories(cutpoly_tests PRIVATE src)
   add_test(NAME cutpoly_native COMMAND cutpoly_tests)
+
+  add_executable(cutpoly_projection_tests tests/test_projection.cpp)
+  target_link_libraries(cutpoly_projection_tests PRIVATE cutpoly_lib)
+  target_include_directories(cutpoly_projection_tests PRIVATE src)
+  add_test(NAME cutpoly_projection_native COMMAND cutpoly_projection_tests)
+
+  find_program(BASH_EXECUTABLE bash)
+  if(BASH_EXECUTABLE)
+    add_test(NAME cutpoly_projection_cli
+      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/projection_cli_test.sh
+              $<TARGET_FILE:cutpoly> ${CMAKE_CURRENT_SOURCE_DIR}/samples/projection)
+  endif()
 endif()
 
 install(TARGETS cutpoly cutpoly_lib)

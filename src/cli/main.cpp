@@ -24,11 +24,111 @@ void writeFile(const std::string& path, const std::string& bytes) {
   if (!output) throw std::runtime_error("failed to write output: " + path);
 }
 
-long double parseDecimal(const std::string& value) {
-  std::size_t consumed = 0;
-  const long double result = std::stold(value, &consumed);
-  if (consumed != value.size()) throw std::invalid_argument("invalid decimal: " + value);
-  return result;
+struct ProjectionFlags {
+  bool has_layer{false};
+  cutpoly::ProjectionLayer layer{cutpoly::ProjectionLayer::Clip};
+  bool has_scale{false};
+  cutpoly::Rational scale{1};
+  bool has_translate{false};
+  cutpoly::Rational translate_x{0};
+  cutpoly::Rational translate_y{0};
+};
+
+ProjectionFlags parseProjectionFlags(int argc, char** argv, int first) {
+  ProjectionFlags flags;
+  for (int index = first; index < argc; ++index) {
+    const std::string flag = argv[index];
+    auto value_of = [&](const std::string& name) -> std::string {
+      if (index + 1 >= argc) {
+        throw std::invalid_argument("missing value for " + name);
+      }
+      return argv[++index];
+    };
+    if (flag == "--project" || flag == "--project-layer" || flag == "--layer") {
+      const std::string value = value_of(flag);
+      if (value == "subject" || value == "0") {
+        flags.layer = cutpoly::ProjectionLayer::Subject;
+      } else if (value == "clip" || value == "1") {
+        flags.layer = cutpoly::ProjectionLayer::Clip;
+      } else {
+        throw std::invalid_argument("--project must be \"subject\" or \"clip\"");
+      }
+      flags.has_layer = true;
+    } else if (flag == "--scale" || flag == "--scale-ratio") {
+      flags.scale = cutpoly::Rational::parseText(value_of(flag));
+      flags.has_scale = true;
+    } else if (flag == "--translate" || flag == "--offset") {
+      const std::string value = value_of(flag);
+      const auto comma = value.find(',');
+      if (comma == std::string::npos) {
+        throw std::invalid_argument("--translate must be \"x,y\"");
+      }
+      flags.translate_x = cutpoly::Rational::parseText(value.substr(0, comma));
+      flags.translate_y =
+          cutpoly::Rational::parseText(value.substr(comma + 1));
+      flags.has_translate = true;
+    } else {
+      throw std::invalid_argument("unknown overlay option: " + flag);
+    }
+  }
+  return flags;
+}
+
+void applyProjectionFlags(cutpoly::Request& request,
+                          const ProjectionFlags& flags) {
+  if (!flags.has_layer && !flags.has_scale && !flags.has_translate) return;
+  cutpoly::Projection projection =
+      request.projection.value_or(cutpoly::Projection{});
+  if (flags.has_layer) projection.source = flags.layer;
+  if (flags.has_scale) projection.scale = flags.scale;
+  if (flags.has_translate) {
+    projection.translate_x = flags.translate_x;
+    projection.translate_y = flags.translate_y;
+  }
+  if (projection.scale.isZero()) {
+    throw std::invalid_argument(
+        "projection scale must be a non-zero rational ratio");
+  }
+  request.projection = projection;
+}
+
+std::string projectionSummary(const std::optional<cutpoly::Projection>& projection) {
+  if (!projection.has_value()) {
+    return "No projection: subject and clip use their original shared integer "
+           "coordinates; result rings, contacts and inspect points are in "
+           "that frame.";
+  }
+  const cutpoly::Projection& p = *projection;
+  const std::string source = cutpoly::toString(p.source);
+  const std::string target = cutpoly::toString(
+      p.source == cutpoly::ProjectionLayer::Subject
+          ? cutpoly::ProjectionLayer::Clip
+          : cutpoly::ProjectionLayer::Subject);
+  return "Projecting the " + source +
+         " layer into the " + target +
+         " coordinate frame with exact rational scale " + p.scale.str() +
+         " and translation (" + p.translate_x.str() + ", " +
+         p.translate_y.str() +
+         "). Overlay rings, contact witnesses and inspect --point queries all "
+         "use the " + target + " target coordinate system.";
+}
+
+cutpoly::Request loadRequestWithFlags(const std::string& path, int argc,
+                                     char** argv, int flag_first) {
+  cutpoly::Request request = cutpoly::requestFromJson(readFile(path));
+  applyProjectionFlags(request, parseProjectionFlags(argc, argv, flag_first));
+  return request;
+}
+
+void usage() {
+  std::cerr << "usage:\n"
+            << "  cutpoly overlay <request.json> [--project subject|clip] "
+               "[--scale n/d] [--translate x,y]\n"
+            << "  cutpoly validate <request.json> [grid-resolution]\n"
+            << "  cutpoly inspect <request.json> --point <x> <y>\n"
+            << "  cutpoly explain <request.json>\n"
+            << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
+            << "  cutpoly benchmark <size>\n";
 }
 
 cutpoly::Request benchmarkRequest(std::size_t size) {
@@ -51,15 +151,6 @@ cutpoly::Request benchmarkRequest(std::size_t size) {
   return request;
 }
 
-void usage() {
-  std::cerr << "usage:\n"
-            << "  cutpoly overlay <request.json>\n"
-            << "  cutpoly validate <request.json> [grid-resolution]\n"
-            << "  cutpoly inspect <request.json> --point <x> <y>\n"
-            << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
-            << "  cutpoly benchmark <size>\n";
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -70,8 +161,8 @@ int main(int argc, char** argv) {
     }
     const std::string command = argv[1];
     cutpoly::Engine engine;
-    if (command == "overlay" && argc == 3) {
-      const auto request = cutpoly::requestFromJson(readFile(argv[2]));
+    if (command == "overlay" && argc >= 3) {
+      const auto request = loadRequestWithFlags(argv[2], argc, argv, 3);
       std::cout << cutpoly::resultToJson(engine.overlay(request), true) << "\n";
       return 0;
     }
@@ -85,15 +176,34 @@ int main(int argc, char** argv) {
     }
     if (command == "inspect" && argc == 6 && std::string(argv[3]) == "--point") {
       const auto request = cutpoly::requestFromJson(readFile(argv[2]));
-      const auto location = engine.inspect(request, parseDecimal(argv[4]),
-                                           parseDecimal(argv[5]));
+      // The point is an exact token in the shared target frame; parsing it as
+      // Rational keeps boundary queries consistent with exact contacts/rings.
+      const cutpoly::Rational point_x = cutpoly::Rational::parseText(argv[4]);
+      const cutpoly::Rational point_y = cutpoly::Rational::parseText(argv[5]);
+      const auto location =
+          engine.inspect(request, cutpoly::RationalPoint{point_x, point_y});
       std::cout << "{\"subject_inside\":" << (location.subject_inside ? "true" : "false")
                 << ",\"clip_inside\":" << (location.clip_inside ? "true" : "false")
                 << ",\"result_inside\":" << (location.result_inside ? "true" : "false")
                 << ",\"on_subject_boundary\":"
                 << (location.on_subject_boundary ? "true" : "false")
                 << ",\"on_clip_boundary\":"
-                << (location.on_clip_boundary ? "true" : "false") << "}\n";
+                << (location.on_clip_boundary ? "true" : "false")
+                << ",\"point_exact\":[\"" << point_x.str() << "\",\""
+                << point_y.str() << "\"]"
+                << ",\"coordinate_frame\":\"target\""
+                << ",\"projection\":"
+                << cutpoly::projectionToJson(request.projection, false)
+                << "}\n";
+      return 0;
+    }
+    if (command == "explain" && argc == 3) {
+      const auto request = cutpoly::requestFromJson(readFile(argv[2]));
+      std::cout << "{\n  \"coordinate_frame\": \"target\",\n"
+                << "  \"summary\": \"" << projectionSummary(request.projection)
+                << "\",\n  \"projection\": "
+                << cutpoly::projectionToJson(request.projection, true)
+                << "\n}\n";
       return 0;
     }
     if (command == "convert" && argc == 4) {

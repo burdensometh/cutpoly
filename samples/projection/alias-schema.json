@@ -1,0 +1,16 @@
+{
+  "operation": "intersection",
+  "subject": {
+    "fill_rule": "even_odd",
+    "rings": [[[0, 0], [9, 0], [9, 9], [0, 9]]]
+  },
+  "clip": {
+    "fill_rule": "even_odd",
+    "rings": [[[0, 0], [3, 0], [0, 3]]]
+  },
+  "transform": {
+    "source": "clip",
+    "scale": {"num": 2, "den": 3},
+    "offset": [1, 2]
+  }
+}

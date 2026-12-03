@@ -8,18 +8,21 @@
 namespace cutpoly::internal {
 namespace {
 
-bool classifyResultExact(const Request& request, const RationalPoint& point,
+bool classifyResultExact(const WorkingRequest& request,
+                         const RationalPoint& point,
                          bool* on_boundary = nullptr) {
   bool subject_boundary = false;
   bool clip_boundary = false;
   const bool subject =
-      pointInLayerExact(request.subject, point, &subject_boundary);
-  const bool clip = pointInLayerExact(request.clip, point, &clip_boundary);
+      pointInRationalLayerExact(request.subject, point, &subject_boundary);
+  const bool clip =
+      pointInRationalLayerExact(request.clip, point, &clip_boundary);
   if (on_boundary != nullptr) *on_boundary = subject_boundary || clip_boundary;
   return booleanValue(request.operation, subject, clip);
 }
 
-std::pair<bool, bool> sideValues(const Request& request, const AtomicEdge& edge) {
+std::pair<bool, bool> sideValues(const WorkingRequest& request,
+                                 const AtomicEdge& edge) {
   const Rational dx = edge.b.x - edge.a.x;
   const Rational dy = edge.b.y - edge.a.y;
   if (dx.isZero() && dy.isZero()) return {false, false};
@@ -62,7 +65,7 @@ long double clockwiseTurn(long double from, long double to) {
 
 }  // namespace
 
-SelectionResult selectBoundary(const Request& request,
+SelectionResult selectBoundary(const WorkingRequest& request,
                                const NodingResult& noding) {
   SelectionResult result;
   for (std::size_t i = 0; i < noding.edges.size(); ++i) {

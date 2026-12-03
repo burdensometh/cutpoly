@@ -1,40 +1,39 @@
 #include "internal.hpp"
 
 #include <algorithm>
-#include <limits>
+#include <cmath>
 
 namespace cutpoly::internal {
 
-std::size_t gridDisagreements(const Request& request, const Result& result,
-                              std::size_t resolution, std::size_t* samples) {
+std::size_t gridDisagreements(const WorkingRequest& request,
+                              const Result& result, std::size_t resolution,
+                              std::size_t* samples) {
   if (resolution < 2) resolution = 2;
   bool initialized = false;
   long double min_x = 0;
   long double max_x = 0;
   long double min_y = 0;
   long double max_y = 0;
-  const auto include = [&](const Layer& layer, long double* out_min_x,
-                           long double* out_max_x, long double* out_min_y,
-                           long double* out_max_y, bool* out_initialized) {
+  const auto include = [&](const RationalLayer& layer) {
     for (const auto& ring : layer.rings) {
       for (const auto& point : ring) {
-        const long double x = static_cast<long double>(point.x);
-        const long double y = static_cast<long double>(point.y);
-        if (!*out_initialized) {
-          *out_min_x = *out_max_x = x;
-          *out_min_y = *out_max_y = y;
-          *out_initialized = true;
+        const long double x = point.x.toLongDouble();
+        const long double y = point.y.toLongDouble();
+        if (!initialized) {
+          min_x = max_x = x;
+          min_y = max_y = y;
+          initialized = true;
         } else {
-          *out_min_x = std::min(*out_min_x, x);
-          *out_max_x = std::max(*out_max_x, x);
-          *out_min_y = std::min(*out_min_y, y);
-          *out_max_y = std::max(*out_max_y, y);
+          min_x = std::min(min_x, x);
+          max_x = std::max(max_x, x);
+          min_y = std::min(min_y, y);
+          max_y = std::max(max_y, y);
         }
       }
     }
   };
-  include(request.subject, &min_x, &max_x, &min_y, &max_y, &initialized);
-  include(request.clip, &min_x, &max_x, &min_y, &max_y, &initialized);
+  include(request.subject);
+  include(request.clip);
   if (!initialized || min_x == max_x || min_y == max_y) {
     if (samples != nullptr) *samples = 0;
     return 0;
@@ -51,8 +50,10 @@ std::size_t gridDisagreements(const Request& request, const Result& result,
       bool subject_boundary = false;
       bool clip_boundary = false;
       bool result_boundary = false;
-      const bool subject = pointInLayer(request.subject, x, y, &subject_boundary);
-      const bool clip = pointInLayer(request.clip, x, y, &clip_boundary);
+      const bool subject =
+          pointInRationalLayerFloating(request.subject, x, y, &subject_boundary);
+      const bool clip =
+          pointInRationalLayerFloating(request.clip, x, y, &clip_boundary);
       const bool actual = pointInResult(result.rings, x, y, &result_boundary);
       if (subject_boundary || clip_boundary || result_boundary) continue;
       const bool expected = booleanValue(request.operation, subject, clip);
