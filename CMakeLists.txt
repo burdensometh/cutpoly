@@ -12,6 +12,7 @@ add_library(cutpoly_lib
   src/geometry/rational.cpp
   src/geometry/predicates.cpp
   src/noding/noder.cpp
+  src/noding/snapshot_materialize.cpp
   src/classify/fill.cpp
   src/topology/overlay.cpp
   src/normalize/normalize.cpp
@@ -19,6 +20,8 @@ add_library(cutpoly_lib
   src/verify/grid_oracle.cpp
   src/protocol/json.cpp
   src/protocol/snapshot.cpp
+  src/protocol/strings.cpp
+  src/protocol/checkpoint.cpp
   src/engine.cpp
 )
 target_include_directories(cutpoly_lib PUBLIC include PRIVATE src)
@@ -26,7 +29,7 @@ target_compile_options(cutpoly_lib PRIVATE -Wall -Wextra -Wpedantic -Wconversion
 
 if(CUTPOLY_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(cutpoly_lib PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(cutpoly_lib PRIVATE -fsanitize=address,undefined)
+  target_link_options(cutpoly_lib PUBLIC -fsanitize=address,undefined)
 endif()
 
 add_executable(cutpoly src/cli/main.cpp)

@@ -1,0 +1,10 @@
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/cutpoly_lib.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/cutpoly.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/cutpoly_tests.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/test.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/edit_cache.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/rebuild_cache.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/list_install_components.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/install.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/install/local.dir
+/workspace/68-cutpoly-CP12/build-san/CMakeFiles/install/strip.dir

@@ -75,4 +75,18 @@ struct SelectionResult {
                                             std::size_t resolution,
                                             std::size_t* samples);
 
+// Phase-snapshot materialization and reconstruction. The snapshot stores exact
+// rational nodes plus source provenance; rebuilding these internal structures
+// never re-runs the noder, so a resumed run cannot acquire a different atomic
+// edge set than the interrupted run.
+[[nodiscard]] StageSnapshot buildNodedSnapshot(
+    const Request& request, const NodingResult& noding, const Statistics& stats,
+    const std::vector<std::string>& receipts);
+[[nodiscard]] StageSnapshot buildSelectedSnapshot(
+    StageSnapshot noded_snapshot, const SelectionResult& selection,
+    const Statistics& stats, const std::vector<std::string>& receipts);
+[[nodiscard]] NodingResult rebuildNoding(const StageSnapshot& snapshot);
+[[nodiscard]] SelectionResult rebuildSelection(
+    const StageSnapshot& snapshot, const NodingResult& noding);
+
 }  // namespace cutpoly::internal

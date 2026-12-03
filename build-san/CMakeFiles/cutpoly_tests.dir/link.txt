@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -fsanitize=address,undefined CMakeFiles/cutpoly_tests.dir/tests/test_main.cpp.o -o cutpoly_tests  libcutpoly_lib.a 

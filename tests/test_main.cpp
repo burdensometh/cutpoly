@@ -2,9 +2,13 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+#include <unistd.h>
 
 namespace {
 
@@ -14,6 +18,20 @@ void check(bool condition, const std::string& message) {
   if (!condition) {
     ++failures;
     std::cerr << "FAIL: " << message << "\n";
+  }
+}
+
+void checkThrows(const std::string& kind, const std::string& message,
+                 const auto& operation) {
+  bool rejected = false;
+  try {
+    operation();
+  } catch (const std::invalid_argument&) {
+    rejected = true;
+  }
+  if (!rejected) {
+    ++failures;
+    std::cerr << "FAIL (" << kind << "): " << message << "\n";
   }
 }
 
@@ -157,6 +175,171 @@ void invalidInput() {
   check(rejected, "fractional JSON input coordinate is rejected");
 }
 
+cutpoly::Request checkpointRequest() {
+  return {layer({{{0, 0}, {6, 0}, {6, 5}, {0, 5}}}),
+          layer({{{3, -1}, {8, -1}, {8, 3}, {3, 3}}}, cutpoly::FillRule::NonZero),
+          cutpoly::Operation::Intersection};
+}
+
+void checkpointRoundTrip() {
+  cutpoly::Engine engine;
+  const auto request = checkpointRequest();
+  const auto reference = engine.overlay(request);
+
+  for (const std::string phase : {"noded", "selected"}) {
+    setenv("CUTPOLY_FAIL_AFTER", phase.c_str(), 1);
+    cutpoly::StageSnapshot snapshot;
+    bool interrupted = false;
+    try {
+      (void)engine.overlayWithCheckpoint(request, "/tmp/cutpoly-test-snapshot.cps");
+    } catch (const std::runtime_error&) {
+      interrupted = true;
+    }
+    unsetenv("CUTPOLY_FAIL_AFTER");
+    check(interrupted, phase + " checkpoint run interrupts after materializing");
+
+    snapshot = cutpoly::loadStageSnapshot("/tmp/cutpoly-test-snapshot.cps");
+    check(snapshot.phase == phase, phase + " snapshot records its phase");
+    check(snapshot.request_digest ==
+              cutpoly::stableDigest(cutpoly::requestToJson(request, false)),
+          phase + " snapshot carries the canonical request digest");
+    check(!snapshot.nodes.empty() && !snapshot.atomic_edges.empty(),
+          phase + " snapshot materializes exact nodes and atomic edges");
+
+    const auto resumed = engine.resumeOverlay(snapshot, request);
+    check(cutpoly::resultToJson(resumed, false) ==
+              cutpoly::resultToJson(reference, false),
+          phase + " resume is byte-identical to a one-shot run");
+    check(resumed.digest == reference.digest,
+          phase + " resume preserves the deterministic digest");
+    check(engine.verify(request, resumed, 24).ok,
+          phase + " resumed result independently verifies");
+  }
+}
+
+void checkpointNodingProvenance() {
+  cutpoly::Engine engine;
+  const auto request = checkpointRequest();
+  setenv("CUTPOLY_FAIL_AFTER", "noded", 1);
+  try {
+    (void)engine.overlayWithCheckpoint(request, "/tmp/cutpoly-test-prov.cps");
+  } catch (const std::runtime_error&) {
+  }
+  unsetenv("CUTPOLY_FAIL_AFTER");
+  const auto snapshot = cutpoly::loadStageSnapshot("/tmp/cutpoly-test-prov.cps");
+
+  check(snapshot.sources.size() == 8, "all eight original source segments are stored");
+  check(snapshot.statistics.atomic_edges == snapshot.atomic_edges.size(),
+        "stored atomic edge count matches statistics");
+  for (const auto& atom : snapshot.atomic_edges) {
+    check(!atom.source_segments.empty(),
+          "every atomic edge retains its original-edge provenance");
+    check(atom.layer_mask == 1U || atom.layer_mask == 2U || atom.layer_mask == 3U,
+          "layer mask only names subject, clip or both");
+    for (const auto source_id : atom.source_segments) {
+      check(source_id < snapshot.sources.size(),
+            "provenance ids reference real source segments");
+    }
+  }
+  check(snapshot.subject_fill == cutpoly::FillRule::EvenOdd &&
+            snapshot.clip_fill == cutpoly::FillRule::NonZero,
+        "both layer fill rules are committed in the receipt");
+
+  // The encoded form is self-describing and round-trips verbatim.
+  const std::string encoded = cutpoly::encodeStageSnapshot(snapshot);
+  const auto decoded = cutpoly::decodeStageSnapshot(encoded);
+  check(cutpoly::encodeStageSnapshot(decoded) == encoded,
+        "snapshot encode/decode is a stable round trip");
+  check(decoded.atomic_edges.size() == snapshot.atomic_edges.size(),
+        "round trip preserves every atomic edge");
+}
+
+void checkpointRejection() {
+  cutpoly::Engine engine;
+  const auto request = checkpointRequest();
+  setenv("CUTPOLY_FAIL_AFTER", "noded", 1);
+  try {
+    (void)engine.overlayWithCheckpoint(request, "/tmp/cutpoly-test-reject.cps");
+  } catch (const std::runtime_error&) {
+  }
+  unsetenv("CUTPOLY_FAIL_AFTER");
+  const auto snapshot = cutpoly::loadStageSnapshot("/tmp/cutpoly-test-reject.cps");
+
+  // Reusing an old request receipt with a different current request is refused.
+  cutpoly::Request other = request;
+  other.operation = cutpoly::Operation::Union;
+  checkThrows("stale request", "resume rejects a mismatched current request", [&] {
+    (void)engine.resumeOverlay(snapshot, other);
+  });
+
+  // Corrupt payloads are refused even when their outer framing looks valid.
+  auto corrupt = [&](const std::string& label,
+                     const std::function<void(std::string&)>& mutate) {
+    std::string text = cutpoly::encodeStageSnapshot(snapshot);
+    mutate(text);
+    checkThrows(label, label + " is rejected on load", [&] {
+      (void)cutpoly::decodeStageSnapshot(text);
+    });
+  };
+  corrupt("truncated receipt", [](std::string& text) {
+    const auto pos = text.find_last_of('\n', text.size() - 2);
+    text.erase(pos == std::string::npos ? 0 : pos);
+  });
+  corrupt("bad checksum", [](std::string& text) {
+    text.replace(text.size() - 17, 16, "0000000000000000");
+  });
+  corrupt("tampered node", [](std::string& text) {
+    const auto pos = text.find("\nNODE ");
+    const std::size_t digit = pos + 6;
+    text.replace(digit, 1, 1, text[digit] == '0' ? '1' : '0');
+    // keep the stale checksum so checksum validation must fire
+  });
+  corrupt("missing phase", [](std::string& text) {
+    const auto start = text.find("PHASE ");
+    const auto end = text.find('\n', start);
+    text.erase(start, end - start + 1);
+  });
+  corrupt("unknown record", [](std::string& text) {
+    text += "BOGUS 1\n";
+  });
+
+  // Empty and non-magic buffers are refused.
+  checkThrows("empty", "empty snapshot is rejected", [&] {
+    (void)cutpoly::decodeStageSnapshot("");
+  });
+  checkThrows("magic", "foreign magic is rejected", [&] {
+    (void)cutpoly::decodeStageSnapshot("CUTPOLY-V1\noperation union\n");
+  });
+}
+
+void checkpointEmptyRequest() {
+  cutpoly::Engine engine;
+  const cutpoly::Request request{layer({}), layer({}), cutpoly::Operation::Union};
+  const auto reference = engine.overlay(request);
+  check(reference.statistics.atomic_edges == 0,
+        "empty request produces a zero-edge one-shot result");
+
+  for (const std::string phase : {"noded", "selected"}) {
+    setenv("CUTPOLY_FAIL_AFTER", phase.c_str(), 1);
+    bool interrupted = false;
+    try {
+      (void)engine.overlayWithCheckpoint(request, "/tmp/cutpoly-test-empty.cps");
+    } catch (const std::runtime_error&) {
+      interrupted = true;
+    }
+    unsetenv("CUTPOLY_FAIL_AFTER");
+    check(interrupted, phase + " empty checkpoint still interrupts");
+
+    const auto snapshot = cutpoly::loadStageSnapshot("/tmp/cutpoly-test-empty.cps");
+    check(snapshot.atomic_edges.empty() && snapshot.nodes.empty(),
+          phase + " empty receipt materializes zero nodes and edges");
+    const auto resumed = engine.resumeOverlay(snapshot, request);
+    check(cutpoly::resultToJson(resumed, false) ==
+              cutpoly::resultToJson(reference, false),
+          phase + " empty receipt resumes byte-identically");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +350,10 @@ int main() {
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();
+  checkpointRoundTrip();
+  checkpointNodingProvenance();
+  checkpointRejection();
+  checkpointEmptyRequest();
   if (failures != 0) {
     std::cerr << failures << " test assertions failed\n";
     return 1;

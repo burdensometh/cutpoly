@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/cutpoly.dir/src/cli/main.cpp.o -o cutpoly  libcutpoly_lib.a 

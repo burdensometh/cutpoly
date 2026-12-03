@@ -4,6 +4,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 
@@ -54,6 +55,8 @@ cutpoly::Request benchmarkRequest(std::size_t size) {
 void usage() {
   std::cerr << "usage:\n"
             << "  cutpoly overlay <request.json>\n"
+            << "  cutpoly checkpoint <request.json> <snapshot.cps>\n"
+            << "  cutpoly resume <snapshot.cps> [request.json]\n"
             << "  cutpoly validate <request.json> [grid-resolution]\n"
             << "  cutpoly inspect <request.json> --point <x> <y>\n"
             << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
@@ -73,6 +76,32 @@ int main(int argc, char** argv) {
     if (command == "overlay" && argc == 3) {
       const auto request = cutpoly::requestFromJson(readFile(argv[2]));
       std::cout << cutpoly::resultToJson(engine.overlay(request), true) << "\n";
+      return 0;
+    }
+    if (command == "checkpoint" && argc == 4) {
+      // Runs the pipeline up to CUTPOLY_FAIL_AFTER and writes a complete phase
+      // receipt to the snapshot path before the controlled interruption.
+      const auto request = cutpoly::requestFromJson(readFile(argv[2]));
+      try {
+        const auto result = engine.overlayWithCheckpoint(request, argv[3]);
+        std::cout << cutpoly::resultToJson(result, true) << "\n";
+        return 0;
+      } catch (const std::runtime_error& interruption) {
+        std::cout << "{\"interrupted\":true,\"snapshot\":\"" << argv[3]
+                  << "\",\"reason\":\"" << interruption.what() << "\"}\n";
+        return 3;
+      }
+    }
+    if (command == "resume" && (argc == 3 || argc == 4)) {
+      // Only a complete, checksum-valid receipt with a matching request summary
+      // can be resumed; otherwise the engine refuses rather than re-noding.
+      const auto snapshot = cutpoly::loadStageSnapshot(argv[2]);
+      std::optional<cutpoly::Request> expected;
+      if (argc == 4) {
+        expected = cutpoly::requestFromJson(readFile(argv[3]));
+      }
+      const auto result = engine.resumeOverlay(snapshot, expected);
+      std::cout << cutpoly::resultToJson(result, true) << "\n";
       return 0;
     }
     if (command == "validate" && (argc == 3 || argc == 4)) {

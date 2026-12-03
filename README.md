@@ -11,6 +11,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ctest --test-dir build --output-on-failure
 ./build/cutpoly overlay samples/overlap.json
+./build/cutpoly checkpoint samples/overlap.json /tmp/overlap.cps
+./build/cutpoly resume /tmp/overlap.cps samples/overlap.json
 ./build/cutpoly validate samples/self-intersection.json
 ./build/cutpoly inspect samples/overlap.json --point 3 2
 ./build/cutpoly convert samples/legacy-v1.cut /tmp/cutpoly-v2.json
@@ -38,5 +40,16 @@ The line-oriented `CUTPOLY-V1` sample represents the old integer-only, even-odd 
 ## Recovery and diagnostics
 
 The engine emits `parsed`, `noded`, `selected`, and `normalized` receipts. A caller may persist the request and the last complete receipt, then replay safely; canonical output and digest must match a one-shot run. `CUTPOLY_FAIL_AFTER` accepts one of those phase names and returns a controlled interruption after the receipt is materialized. It is a normal diagnostic seam; author-only crash orchestration and expected answers live outside this source tree.
+
+### Resumable stage snapshots
+
+A plain replay that re-runs the noder could silently produce a different atomic-edge set than the interrupted run. To prevent that, `checkpoint` writes a complete `CUTPOLY-SNAPSHOT-V1` receipt at the `noded` or `selected` interruption point (`parsed` and `normalized` have no resumable state and write nothing). The receipt commits, together and atomically in one checksummed file:
+
+- the exact rational **nodes** produced by noding;
+- every **atomic edge** with its original source-segment provenance and layer mask, so the edge set is reloaded rather than recomputed;
+- the **two layer fill rules** and the full **request summary** (compact canonical JSON plus its FNV1a digest);
+- the phase name, source segments, contacts, statistics and the receipt chain.
+
+`resume <snapshot> [request.json]` only recovers from a *complete* receipt. Loading refuses (exit 1) when the file is missing or empty, the magic or a section is absent, the section counts disagree, a cross-reference is out of bounds, or the final checksum does not match — truncation and any byte-level tampering are therefore detected. After loading, the embedded request is re-parsed and its canonical re-encoding must hash to the stored digest, and the committed fill rules must agree. When a request file is supplied it must equal the embedded summary field for field; reusing an old request's receipt for a new request is rejected. The resumed output, including digest and receipts, is byte-identical to a one-shot run of the same request.
 
 The implementation is designed for exact topology on moderate inputs. The baseline candidate search is quadratic; the benchmark reports candidate pairs and is the starting point for a future sweep index without weakening correctness.

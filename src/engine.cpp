@@ -25,23 +25,40 @@ std::string canonicalPayload(const Result& result) {
   return payload;
 }
 
-}  // namespace
-
-Result Engine::overlay(const Request& request) const {
-  Result result;
+void seedResult(Result& result, const Request& request) {
   result.operation = request.operation;
   result.subject_fill = request.subject.fill_rule;
   result.clip_fill = request.clip.fill_rule;
-  result.statistics.input_rings = request.subject.rings.size() + request.clip.rings.size();
-  result.receipts.push_back("parsed");
-  maybeInterrupt("parsed");
+  result.statistics.input_rings =
+      request.subject.rings.size() + request.clip.rings.size();
+}
 
-  internal::NodingResult noding = internal::node(request);
+void applyNoding(Result& result, const internal::NodingResult& noding) {
   result.statistics.input_segments = noding.sources.size();
   result.statistics.candidate_pairs = noding.candidate_pairs;
   result.statistics.exact_intersections = noding.exact_intersections;
   result.statistics.atomic_edges = noding.edges.size();
   result.contacts = noding.contacts;
+}
+
+void finalizeRings(Result& result, const internal::SelectionResult& selection) {
+  auto raw_rings = internal::stitch(selection);
+  result.rings = internal::normalize(std::move(raw_rings));
+  result.statistics.output_rings = result.rings.size();
+  result.receipts.push_back("normalized");
+  result.digest = stableDigest(canonicalPayload(result));
+}
+
+}  // namespace
+
+Result Engine::overlay(const Request& request) const {
+  Result result;
+  seedResult(result, request);
+  result.receipts.push_back("parsed");
+  maybeInterrupt("parsed");
+
+  internal::NodingResult noding = internal::node(request);
+  applyNoding(result, noding);
   result.receipts.push_back("noded");
   maybeInterrupt("noded");
 
@@ -50,12 +67,89 @@ Result Engine::overlay(const Request& request) const {
   result.receipts.push_back("selected");
   maybeInterrupt("selected");
 
-  auto raw_rings = internal::stitch(selection);
-  result.rings = internal::normalize(std::move(raw_rings));
-  result.statistics.output_rings = result.rings.size();
-  result.receipts.push_back("normalized");
-  result.digest = stableDigest(canonicalPayload(result));
+  finalizeRings(result, selection);
   maybeInterrupt("normalized");
+  return result;
+}
+
+Result Engine::overlayWithCheckpoint(const Request& request,
+                                     const std::string& checkpoint_path) const {
+  Result result;
+  seedResult(result, request);
+  result.receipts.push_back("parsed");
+  maybeInterrupt("parsed");
+
+  internal::NodingResult noding = internal::node(request);
+  applyNoding(result, noding);
+  result.receipts.push_back("noded");
+  if (std::getenv("CUTPOLY_FAIL_AFTER") != nullptr &&
+      std::string(std::getenv("CUTPOLY_FAIL_AFTER")) == "noded") {
+    // Materialize the complete receipt before the interruption so a re-run can
+    // resume without re-noding (and without silently changing atomic edges).
+    saveStageSnapshot(checkpoint_path,
+                      internal::buildNodedSnapshot(request, noding,
+                                                   result.statistics,
+                                                   result.receipts));
+    maybeInterrupt("noded");
+  }
+
+  internal::SelectionResult selection = internal::selectBoundary(request, noding);
+  result.statistics.selected_edges = selection.edges.size();
+  result.receipts.push_back("selected");
+  if (std::getenv("CUTPOLY_FAIL_AFTER") != nullptr &&
+      std::string(std::getenv("CUTPOLY_FAIL_AFTER")) == "selected") {
+    StageSnapshot noded_snapshot = internal::buildNodedSnapshot(
+        request, noding, result.statistics,
+        std::vector<std::string>{"parsed", "noded"});
+    saveStageSnapshot(checkpoint_path,
+                      internal::buildSelectedSnapshot(
+                          std::move(noded_snapshot), selection, result.statistics,
+                          result.receipts));
+    maybeInterrupt("selected");
+  }
+
+  finalizeRings(result, selection);
+  maybeInterrupt("normalized");
+  return result;
+}
+
+Result Engine::resumeOverlay(const StageSnapshot& snapshot,
+                             std::optional<Request> expected_request) const {
+  // Reject stale receipts: the recovered request must equal the request the
+  // caller wants to run, field for field.
+  if (expected_request.has_value()) {
+    if (requestToJson(*expected_request, false) != snapshot.request_json) {
+      throw std::invalid_argument(
+          "checkpoint request summary does not match the current request; "
+          "refusing to reuse an old request receipt");
+    }
+  }
+  const Request& request = snapshot.request;
+
+  // Rebuild exact internal structures from the receipt rather than re-running
+  // the noder. decodeStageSnapshot has already proven checksum, digest,
+  // fill-rule agreement, count consistency and every cross-reference.
+  internal::NodingResult noding = internal::rebuildNoding(snapshot);
+
+  Result result;
+  seedResult(result, request);
+  result.statistics = snapshot.statistics;
+  result.statistics.selected_edges = 0;
+  result.statistics.output_rings = 0;
+  result.contacts = noding.contacts;
+  result.receipts = snapshot.receipts;
+
+  internal::SelectionResult selection;
+  if (snapshot.phase == "noded") {
+    selection = internal::selectBoundary(request, noding);
+    result.statistics.selected_edges = selection.edges.size();
+    result.receipts.push_back("selected");
+  } else {
+    selection = internal::rebuildSelection(snapshot, noding);
+    result.statistics.selected_edges = selection.edges.size();
+  }
+
+  finalizeRings(result, selection);
   return result;
 }
 
@@ -74,64 +168,6 @@ PointLocation Engine::inspect(const Request& request, long double x,
 VerificationReport Engine::verify(const Request& request, const Result& result,
                                   std::size_t grid_resolution) const {
   return internal::verifyResult(request, result, grid_resolution);
-}
-
-std::string toString(FillRule rule) {
-  switch (rule) {
-    case FillRule::EvenOdd:
-      return "even_odd";
-    case FillRule::NonZero:
-      return "non_zero";
-    case FillRule::Positive:
-      return "positive";
-    case FillRule::Negative:
-      return "negative";
-  }
-  return "unknown";
-}
-
-std::string toString(Operation operation) {
-  switch (operation) {
-    case Operation::Union:
-      return "union";
-    case Operation::Intersection:
-      return "intersection";
-    case Operation::Difference:
-      return "difference";
-    case Operation::Xor:
-      return "xor";
-  }
-  return "unknown";
-}
-
-std::string toString(ContactKind kind) {
-  switch (kind) {
-    case ContactKind::ProperCrossing:
-      return "proper_crossing";
-    case ContactKind::EndpointTouch:
-      return "endpoint_touch";
-    case ContactKind::TJunction:
-      return "t_junction";
-    case ContactKind::CollinearOverlap:
-      return "collinear_overlap";
-  }
-  return "unknown";
-}
-
-FillRule parseFillRule(const std::string& text) {
-  if (text == "even_odd") return FillRule::EvenOdd;
-  if (text == "non_zero") return FillRule::NonZero;
-  if (text == "positive") return FillRule::Positive;
-  if (text == "negative") return FillRule::Negative;
-  throw std::invalid_argument("unsupported fill rule: " + text);
-}
-
-Operation parseOperation(const std::string& text) {
-  if (text == "union") return Operation::Union;
-  if (text == "intersection") return Operation::Intersection;
-  if (text == "difference") return Operation::Difference;
-  if (text == "xor") return Operation::Xor;
-  throw std::invalid_argument("unsupported operation: " + text);
 }
 
 }  // namespace cutpoly
