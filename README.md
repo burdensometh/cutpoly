@@ -35,6 +35,14 @@ Every output point has a decimal pair for ordinary consumers and an exact canoni
 
 The line-oriented `CUTPOLY-V1` sample represents the old integer-only, even-odd format and is produced by the retained v1 writer. `convert` migrates it to the v2 JSON request without converting coordinates through floating point. V2 result snapshots carry exact rational coordinates, hole parents, operation/fill metadata, phase receipts, and a deterministic content digest.
 
+### Migration contract (`cutpoly convert`)
+
+- **Exact integers**: every coordinate is parsed with a signed 64-bit integer parser (`std::from_chars`); values outside `int64_t` reject the whole snapshot. Coordinates above `2^53` are emitted as full decimal integers, never as floating-point or scientific notation.
+- **Original semantics**: the v1 format has no fill-rule field, so both layers are migrated with the original `even_odd` rule explicitly recorded.
+- **Stable identity**: the request is serialized once as compact canonical JSON. That exact byte string is what gets written, and the reported `digest` is its FNV-1a-64 hash, so re-hashing the output file reproduces the digest verbatim. A `<output>.digest` sidecar carries the same value. Re-running `convert` on the same input always yields byte-identical output and the same digest.
+- **Whole-file rejection**: a bad record, an out-of-range integer, a missing section, or any layer-order violation (the fixed order is header → `operation` → `layer subject` → `layer clip`, each appearing at most once) rejects the entire snapshot with a line-numbered diagnostic. No output or sidecar is created.
+- **No destructive writes**: conversion never modifies or overwrites the input file (a path equal to the input or its digest sidecar is refused). Outputs are staged on a temporary file and atomically renamed into place, so a pre-existing destination is left untouched on failure.
+
 ## Recovery and diagnostics
 
 The engine emits `parsed`, `noded`, `selected`, and `normalized` receipts. A caller may persist the request and the last complete receipt, then replay safely; canonical output and digest must match a one-shot run. `CUTPOLY_FAIL_AFTER` accepts one of those phase names and returns a controlled interruption after the receipt is materialized. It is a normal diagnostic seam; author-only crash orchestration and expected answers live outside this source tree.

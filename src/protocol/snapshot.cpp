@@ -21,7 +21,8 @@ std::int64_t integer(const std::string& text, std::size_t line) {
   const auto conversion =
       std::from_chars(text.data(), text.data() + text.size(), value);
   if (conversion.ec != std::errc{} || conversion.ptr != text.data() + text.size()) {
-    throw std::invalid_argument("invalid v1 integer at line " + std::to_string(line));
+    throw std::invalid_argument("v1 line " + std::to_string(line) +
+                                ": invalid signed 64-bit integer '" + text + "'");
   }
   return value;
 }
@@ -32,39 +33,83 @@ Request readLegacyV1(const std::string& text) {
   std::istringstream input(text);
   std::string line;
   std::size_t line_number = 0;
-  if (!std::getline(input, line) || line != "CUTPOLY-V1") {
-    throw std::invalid_argument("legacy snapshot must start with CUTPOLY-V1");
+
+  auto fail = [&](const std::string& message) {
+    return std::invalid_argument("v1 line " + std::to_string(line_number) + ": " + message);
+  };
+
+  if (!std::getline(input, line)) {
+    throw std::invalid_argument("v1 line 1: legacy snapshot must start with CUTPOLY-V1");
+  }
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  if (line != "CUTPOLY-V1") {
+    throw std::invalid_argument("v1 line 1: legacy snapshot must start with CUTPOLY-V1");
   }
   ++line_number;
+
   Request request;
   request.subject.fill_rule = FillRule::EvenOdd;
   request.clip.fill_rule = FillRule::EvenOdd;
   Layer* current = nullptr;
+  bool operation_seen = false;
+  bool subject_seen = false;
+  bool clip_seen = false;
+
   while (std::getline(input, line)) {
     ++line_number;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
     const auto fields = words(line);
     if (fields.empty() || fields[0].starts_with('#')) continue;
-    if (fields[0] == "operation" && fields.size() == 2) {
-      request.operation = parseOperation(fields[1]);
-    } else if (fields[0] == "layer" && fields.size() == 2) {
-      if (fields[1] == "subject") current = &request.subject;
-      else if (fields[1] == "clip") current = &request.clip;
-      else throw std::invalid_argument("invalid v1 layer at line " + std::to_string(line_number));
-    } else if (fields[0] == "ring" && fields.size() >= 7 && fields.size() % 2 == 1) {
-      if (current == nullptr) {
-        throw std::invalid_argument("v1 ring appears before layer at line " +
-                                    std::to_string(line_number));
+
+    if (fields[0] == "operation") {
+      if (fields.size() != 2) throw fail("operation record expects exactly one value");
+      if (subject_seen || clip_seen) throw fail("operation must precede layer blocks");
+      if (operation_seen) throw fail("duplicate operation record");
+      try {
+        request.operation = parseOperation(fields[1]);
+      } catch (const std::invalid_argument&) {
+        throw fail("unknown operation name");
+      }
+      operation_seen = true;
+    } else if (fields[0] == "layer") {
+      if (fields.size() != 2) throw fail("layer record expects exactly one name");
+      if (!operation_seen) throw fail("layer appears before operation");
+      if (fields[1] == "subject") {
+        if (subject_seen) throw fail("duplicate subject layer");
+        subject_seen = true;
+        current = &request.subject;
+      } else if (fields[1] == "clip") {
+        if (clip_seen) throw fail("duplicate clip layer");
+        if (!subject_seen) throw fail("clip layer must follow the subject layer");
+        clip_seen = true;
+        current = &request.clip;
+      } else {
+        throw fail("unknown layer name");
+      }
+    } else if (fields[0] == "ring") {
+      if (current == nullptr) throw fail("ring appears outside a layer block");
+      if (fields.size() < 7 || fields.size() % 2 == 0) {
+        throw fail("ring needs at least three x/y coordinate pairs");
       }
       IntRing ring;
-      for (std::size_t i = 1; i < fields.size(); i += 2) {
+      for (std::size_t i = 1; i + 1 < fields.size(); i += 2) {
         ring.push_back({integer(fields[i], line_number),
                         integer(fields[i + 1], line_number)});
       }
       current->rings.push_back(std::move(ring));
     } else {
-      throw std::invalid_argument("unknown v1 record at line " +
-                                  std::to_string(line_number));
+      throw fail("unknown record");
     }
+  }
+
+  if (!operation_seen) {
+    throw std::invalid_argument("v1 snapshot is missing the operation record");
+  }
+  if (!subject_seen) {
+    throw std::invalid_argument("v1 snapshot is missing the subject layer");
+  }
+  if (!clip_seen) {
+    throw std::invalid_argument("v1 snapshot is missing the clip layer");
   }
   return request;
 }

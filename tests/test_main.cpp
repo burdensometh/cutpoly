@@ -157,6 +157,101 @@ void invalidInput() {
   check(rejected, "fractional JSON input coordinate is rejected");
 }
 
+bool legacyRejected(const std::string& text) {
+  try {
+    (void)cutpoly::readLegacyV1(text);
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
+  return false;
+}
+
+void legacyMigration() {
+  const std::string text =
+      "CUTPOLY-V1\n"
+      "# retained v1 writer output\n"
+      "operation intersection\n"
+      "layer subject\n"
+      "ring 9007199254740993 0 9007199254741003 0 9007199254741003 10 9007199254740993 10\n"
+      "layer clip\n"
+      "ring 9007199254740998 -5 9007199254741008 -5 9007199254741008 5 9007199254740998 5\n";
+  const auto migrated = cutpoly::readLegacyV1(text);
+  check(migrated.operation == cutpoly::Operation::Intersection, "v1 operation is preserved");
+  check(migrated.subject.fill_rule == cutpoly::FillRule::EvenOdd,
+        "v1 subject keeps even_odd semantics");
+  check(migrated.clip.fill_rule == cutpoly::FillRule::EvenOdd,
+        "v1 clip keeps even_odd semantics");
+  check(migrated.subject.rings.size() == 1 && migrated.clip.rings.size() == 1,
+        "v1 layers and rings are retained");
+  check(migrated.subject.rings[0][0].x == 9007199254740993LL &&
+            migrated.clip.rings[0][3].x == 9007199254740998LL &&
+            migrated.clip.rings[0][0].y == -5,
+        "integers beyond 2^53 survive migration exactly");
+
+  const std::string canonical = cutpoly::requestToJson(migrated, false);
+  check(canonical.find("9007199254740993") != std::string::npos &&
+            canonical.find("9007199254740998") != std::string::npos,
+        "canonical request emits full decimal integers, never scientific notation");
+  check(canonical.find("\"fill_rule\":\"even_odd\"") != std::string::npos,
+        "canonical request records even_odd fill rules");
+  check(cutpoly::stableDigest(cutpoly::requestToJson(
+                cutpoly::readLegacyV1(text), false)) ==
+                cutpoly::stableDigest(canonical),
+        "re-reading the same snapshot yields the same migration identity");
+  check(cutpoly::stableDigest(canonical) == cutpoly::stableDigest(canonical),
+        "digest of the canonical bytes is deterministic");
+
+  cutpoly::Engine engine;
+  const auto roundtrip = cutpoly::requestFromJson(canonical);
+  check(engine.overlay(roundtrip).digest == engine.overlay(migrated).digest,
+        "canonical JSON roundtrip preserves the engine result");
+
+  check(legacyRejected(""), "empty v1 snapshot is rejected");
+  check(legacyRejected("CUTPOLY-V2\noperation union\nlayer subject\nlayer clip\n"),
+        "bad header line is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\nlayer subject\nring 0 0 1 0 0 1\noperation union\nlayer clip\n"),
+        "operation after a layer is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer clip\nring 0 0 1 0 0 1\nlayer subject\n"),
+        "clip before subject is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\nring 0 0 1 0 0 1\noperation union\nlayer subject\nlayer clip\n"),
+        "ring before any layer is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer subject\nring 0 0 1 0\nlayer clip\n"),
+        "ring with fewer than three vertices is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer subject\nring 0 0 1 0 x 1\nlayer clip\n"),
+        "non-integer coordinate is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer subject\nring 9223372036854775808 0 1 0 0 1\nlayer clip\n"),
+        "coordinate outside signed 64-bit range is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\noperation xor\nlayer subject\nlayer clip\n"),
+        "duplicate operation is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer subject\nlayer subject\nlayer clip\n"),
+        "duplicate subject layer is rejected");
+  check(legacyRejected(
+            "CUTPOLY-V1\noperation union\nlayer subject\nmystery\nlayer clip\n"),
+        "unknown record is rejected");
+  check(legacyRejected("CUTPOLY-V1\nlayer subject\nlayer clip\n"),
+        "missing operation is rejected");
+  check(legacyRejected("CUTPOLY-V1\noperation union\nlayer subject\n"),
+        "missing clip layer is rejected");
+  try {
+    const auto crlf = cutpoly::readLegacyV1(
+        "CUTPOLY-V1\r\noperation union\r\nlayer subject\r\nring 0 0 1 0 0 1\r\n"
+        "layer clip\r\n");
+    check(crlf.operation == cutpoly::Operation::Union &&
+              crlf.subject.rings[0][2].x == 0,
+          "CRLF line endings parse identically to LF");
+  } catch (const std::invalid_argument&) {
+    check(false, "CRLF line endings parse identically to LF");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +262,7 @@ int main() {
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();
+  legacyMigration();
   if (failures != 0) {
     std::cerr << failures << " test assertions failed\n";
     return 1;
