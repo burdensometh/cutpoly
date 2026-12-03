@@ -54,6 +54,7 @@ cutpoly::Request benchmarkRequest(std::size_t size) {
 void usage() {
   std::cerr << "usage:\n"
             << "  cutpoly overlay <request.json>\n"
+            << "  cutpoly reopen <result.json>\n"
             << "  cutpoly validate <request.json> [grid-resolution]\n"
             << "  cutpoly inspect <request.json> --point <x> <y>\n"
             << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
@@ -73,6 +74,14 @@ int main(int argc, char** argv) {
     if (command == "overlay" && argc == 3) {
       const auto request = cutpoly::requestFromJson(readFile(argv[2]));
       std::cout << cutpoly::resultToJson(engine.overlay(request), true) << "\n";
+      return 0;
+    }
+    if (command == "reopen" && argc == 3) {
+      // Reopen a persisted v2 result without replaying the original request.
+      // resultFromJson rejects truncated or inconsistent snapshots, so a
+      // successfully reopened result re-encodes to the same canonical bytes.
+      const auto result = cutpoly::resultFromJson(readFile(argv[2]));
+      std::cout << cutpoly::resultToJson(result, true) << "\n";
       return 0;
     }
     if (command == "validate" && (argc == 3 || argc == 4)) {

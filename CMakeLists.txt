@@ -18,6 +18,7 @@ add_library(cutpoly_lib
   src/verify/verifier.cpp
   src/verify/grid_oracle.cpp
   src/protocol/json.cpp
+  src/protocol/recovery.cpp
   src/protocol/snapshot.cpp
   src/engine.cpp
 )

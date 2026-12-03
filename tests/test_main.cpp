@@ -157,6 +157,115 @@ void invalidInput() {
   check(rejected, "fractional JSON input coordinate is rejected");
 }
 
+void resultRecovery() {
+  cutpoly::Engine engine;
+  cutpoly::Request request{
+      layer({{{0, 0}, {12, 0}, {12, 12}, {0, 12}}}, cutpoly::FillRule::NonZero),
+      layer({{{3, 3}, {9, 3}, {9, 9}, {3, 9}}}),
+      cutpoly::Operation::Difference};
+  const auto result = engine.overlay(request);
+  const std::string json = cutpoly::resultToJson(result, false);
+
+  const auto recovered = cutpoly::resultFromJson(json);
+  check(recovered.operation == result.operation, "reopen keeps operation");
+  check(recovered.subject_fill == result.subject_fill, "reopen keeps subject fill");
+  check(recovered.clip_fill == result.clip_fill, "reopen keeps clip fill");
+  check(recovered.rings.size() == result.rings.size(), "reopen keeps ring count");
+  check(cutpoly::resultToJson(recovered, false) == json,
+        "re-encoding a reopened snapshot is byte-identical");
+  check(cutpoly::canonicalResultDigest(recovered) == result.digest,
+        "recomputed canonical digest is unchanged after reopen");
+
+  const auto reject = [](const std::string& text, const std::string& message) {
+    bool rejected = false;
+    try {
+      (void)cutpoly::resultFromJson(text);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    check(rejected, message);
+  };
+
+  // Exact fractions are the only source of truth; decimals never recover data.
+  reject(R"({"version":3})", "wrong snapshot version is rejected");
+  reject(R"({"version":2,"operation":"frobnicate","subject_fill":"even_odd","clip_fill":"even_odd","digest":"x","receipts":[],"statistics":{},"rings":[],"contacts":[]})",
+         "unknown operation is rejected");
+  reject(R"({"version":2,"operation":"union","subject_fill":"even_odd","clip_fill":"even_odd","digest":"x","receipts":["parsed"],"statistics":{},"rings":[],"contacts":[]})",
+         "truncated receipt chain is rejected");
+
+  const std::string good_ring =
+      R"({"hole":false,"parent":null,"signed_double_area":"6","points":[)"
+      R"({"decimal":[0,0],"exact":["0","0"]},)"
+      R"({"decimal":[3,0],"exact":["3","0"]},)"
+      R"({"decimal":[0,2],"exact":["0","2"]}]})";
+  const std::string good =
+      R"({"version":2,"operation":"union","subject_fill":"even_odd","clip_fill":"even_odd",)"
+      R"("digest":"D","receipts":["parsed","noded","selected","normalized"],)"
+      R"("statistics":{"input_rings":1,"input_segments":3,"candidate_pairs":0,)"
+      R"("exact_intersections":0,"atomic_edges":3,"selected_edges":3,"output_rings":1},)"
+      R"("rings":[)" + good_ring +
+      R"(],"contacts":[]})";
+  reject(good, "mismatched digest is rejected");
+
+  auto with_ring = [&](std::string ring_json) {
+    return R"({"version":2,"operation":"union","subject_fill":"even_odd","clip_fill":"even_odd",)"
+           R"("digest":"D","receipts":["parsed","noded","selected","normalized"],)"
+           R"("statistics":{"input_rings":1,"input_segments":3,"candidate_pairs":0,)"
+           R"("exact_intersections":0,"atomic_edges":3,"selected_edges":3,"output_rings":1},)"
+           R"("rings":[)" + ring_json + R"(],"contacts":[]})";
+  };
+
+  reject(with_ring(R"({"hole":false,"parent":null,"signed_double_area":"6","points":[)"
+                   R"({"decimal":[0,0],"exact":["1.5","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "decimal-shaped fraction is rejected");
+  reject(with_ring(R"({"hole":false,"parent":null,"signed_double_area":"6","points":[)"
+                   R"({"decimal":[0,0],"exact":["2/4","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "unreduced fraction is rejected");
+  reject(with_ring(R"({"hole":false,"parent":null,"signed_double_area":"6","points":[)"
+                   R"({"decimal":[0,0],"exact":["1/0","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "zero denominator fraction is rejected");
+  reject(with_ring(R"({"hole":true,"parent":null,"signed_double_area":"6","points":[)"
+                   R"({"decimal":[0,0],"exact":["0","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "hole without a parent is rejected");
+  reject(with_ring(R"({"hole":false,"parent":9,"signed_double_area":"6","points":[)"
+                   R"({"decimal":[0,0],"exact":["0","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "shell carrying a parent is rejected");
+  reject(with_ring(R"({"hole":false,"parent":null,"signed_double_area":"7","points":[)"
+                   R"({"decimal":[0,0],"exact":["0","0"]},)"
+                   R"({"decimal":[3,0],"exact":["3","0"]},)"
+                   R"({"decimal":[0,2],"exact":["0","2"]}]})"),
+         "stored area disagreeing with exact points is rejected");
+
+  // Tampered decimals must not affect recovery: geometry comes from exact only.
+  std::string lied_decimal = cutpoly::resultToJson(result, false);
+  const auto decimal_pos = lied_decimal.find("\"decimal\":[");
+  check(decimal_pos != std::string::npos, "serialized ring carries a decimal pair");
+  const auto bracket_end = lied_decimal.find(']', decimal_pos);
+  lied_decimal.replace(decimal_pos, bracket_end - decimal_pos + 1,
+                       "\"decimal\":[999.25,-888.5]");
+  const auto ignoring_decimal = cutpoly::resultFromJson(lied_decimal);
+  bool rings_match = ignoring_decimal.rings.size() == result.rings.size();
+  for (std::size_t i = 0; rings_match && i < result.rings.size(); ++i) {
+    const auto& a = ignoring_decimal.rings[i];
+    const auto& b = result.rings[i];
+    rings_match = a.hole == b.hole && a.parent == b.parent &&
+                  a.signed_double_area == b.signed_double_area &&
+                  a.points == b.points;
+  }
+  check(rings_match,
+        "lying decimals are ignored; exact fractions still rebuild the rings");
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +276,7 @@ int main() {
   canonicalAndProtocol();
   largeIntegers();
   invalidInput();
+  resultRecovery();
   if (failures != 0) {
     std::cerr << failures << " test assertions failed\n";
     return 1;

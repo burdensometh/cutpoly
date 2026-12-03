@@ -11,6 +11,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ctest --test-dir build --output-on-failure
 ./build/cutpoly overlay samples/overlap.json
+./build/cutpoly reopen result.json
 ./build/cutpoly validate samples/self-intersection.json
 ./build/cutpoly inspect samples/overlap.json --point 3 2
 ./build/cutpoly convert samples/legacy-v1.cut /tmp/cutpoly-v2.json
@@ -34,6 +35,16 @@ Every output point has a decimal pair for ordinary consumers and an exact canoni
 ## Snapshot formats
 
 The line-oriented `CUTPOLY-V1` sample represents the old integer-only, even-odd format and is produced by the retained v1 writer. `convert` migrates it to the v2 JSON request without converting coordinates through floating point. V2 result snapshots carry exact rational coordinates, hole parents, operation/fill metadata, phase receipts, and a deterministic content digest.
+
+## Reopening saved results
+
+`reopen` (and the library call `resultFromJson`) rebuilds a `Result` directly from a persisted v2 result snapshot without replaying the original request, so no noding or overlay work runs again. Recovery is all-or-nothing: any inconsistency throws and the caller never receives a partially rebuilt result.
+
+- The exact `numerator/denominator` strings are the only source of geometry. They must be canonical (optional sign, no leading zeroes, positive denominator, fully reduced); decimals, exponents, zero denominators, and truncation are rejected. `decimal` pairs are checked only for structural presence and never participate in recovery — a lying decimal is ignored, a missing or malformed exact fraction is fatal.
+- Each ring must have at least three distinct vertices, no collinear or repeated points, and a canonical first vertex. Its recomputed exact signed double area must equal the stored field, and the sign must match the hole flag (shells counter-clockwise, holes clockwise).
+- Hole parents must resolve to a shell in the same snapshot, geometrically contain the hole, and be the smallest such shell exactly as normalization assigns. Shells may not carry a parent and holes must have one.
+- Operation and both fill rules must be recognized, the four phase receipts must be present in order, and `statistics.output_rings` must match the ring count. Contacts are recovered from their exact points and reject unknown kinds or bad fractions.
+- After every structural check passes, the deterministic digest is recomputed from the recovered geometry and compared with the stored digest. A reopened snapshot therefore re-encodes to the same canonical bytes as a one-shot run; any tampered byte fails before the result is returned.
 
 ## Recovery and diagnostics
 

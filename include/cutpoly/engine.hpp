@@ -42,7 +42,9 @@ class Engine {
 
 [[nodiscard]] Request requestFromJson(const std::string& text);
 [[nodiscard]] std::string requestToJson(const Request& request, bool pretty = true);
+[[nodiscard]] Result resultFromJson(const std::string& text);
 [[nodiscard]] std::string resultToJson(const Result& result, bool pretty = true);
+[[nodiscard]] std::string canonicalResultDigest(const Result& result);
 [[nodiscard]] std::string verificationToJson(const VerificationReport& report,
                                              bool pretty = true);
 [[nodiscard]] Request readLegacyV1(const std::string& text);
