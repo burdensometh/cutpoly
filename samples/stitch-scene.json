@@ -1,0 +1,11 @@
+{
+  "operation": "difference",
+  "subject": {
+    "fill_rule": "non_zero",
+    "rings": [[[0, 0], [12, 0], [12, 12], [0, 12]]]
+  },
+  "clip": {
+    "fill_rule": "even_odd",
+    "rings": [[[3, 3], [9, 3], [9, 9], [3, 9]]]
+  }
+}

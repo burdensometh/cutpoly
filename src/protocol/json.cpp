@@ -291,14 +291,18 @@ std::string decimal(const Rational& value) {
 
 }  // namespace
 
-Request requestFromJson(const std::string& text) {
-  const Json parsed = Parser(text).parse();
+Request parseRequestObject(const Json& parsed) {
   const auto& object = parsed.object();
   Request request;
   request.operation = parseOperation(required(object, "operation").string());
   request.subject = parseLayer(required(object, "subject"), "subject");
   request.clip = parseLayer(required(object, "clip"), "clip");
   return request;
+}
+
+Request requestFromJson(const std::string& text) {
+  const Json parsed = Parser(text).parse();
+  return parseRequestObject(parsed);
 }
 
 std::string requestToJson(const Request& request, bool pretty) {
@@ -405,6 +409,303 @@ std::string verificationToJson(const VerificationReport& report, bool pretty) {
     out << "}";
   }
   out << "]" << newline(pretty) << "}";
+  return out.str();
+}
+
+// ---------------------------------------------------------------------------
+// Piece stitching protocol
+// ---------------------------------------------------------------------------
+
+Rational rationalFromExactString(const std::string& text) {
+  const std::size_t slash = text.find('/');
+  const std::string numerator_text =
+      slash == std::string::npos ? text : text.substr(0, slash);
+  const std::string denominator_text =
+      slash == std::string::npos ? "1" : text.substr(slash + 1);
+  BigInt numerator;
+  BigInt denominator;
+  std::istringstream numerator_stream(numerator_text);
+  std::istringstream denominator_stream(denominator_text);
+  numerator_stream >> numerator;
+  denominator_stream >> denominator;
+  return {numerator, denominator};
+}
+
+bool jsonBool(const Json& value) {
+  if (!std::holds_alternative<bool>(value.value)) {
+    throw std::invalid_argument("expected JSON boolean");
+  }
+  return std::get<bool>(value.value);
+}
+
+Result resultFromJsonValue(const Json& value) {
+  const auto& object = value.object();
+  Result result;
+  result.operation = parseOperation(required(object, "operation").string());
+  result.subject_fill =
+      parseFillRule(required(object, "subject_fill").string());
+  result.clip_fill = parseFillRule(required(object, "clip_fill").string());
+  result.digest = required(object, "digest").string();
+  for (const Json& ring_value : required(object, "rings").array()) {
+    const auto& ring_object = ring_value.object();
+    OutputRing ring;
+    ring.hole = jsonBool(required(ring_object, "hole"));
+    const Json& parent = required(ring_object, "parent");
+    if (!std::holds_alternative<std::nullptr_t>(parent.value)) {
+      ring.parent = static_cast<std::size_t>(parent.integer());
+    }
+    ring.signed_double_area =
+        rationalFromExactString(required(ring_object, "signed_double_area").string());
+    for (const Json& point_value : required(ring_object, "points").array()) {
+      const auto& point_object = point_value.object();
+      const auto& exact = required(point_object, "exact").array();
+      if (exact.size() != 2) {
+        throw std::invalid_argument("result point exact pair must have two "
+                                    "components");
+      }
+      ring.points.push_back(
+          {rationalFromExactString(exact[0].string()),
+           rationalFromExactString(exact[1].string())});
+    }
+    result.rings.push_back(std::move(ring));
+  }
+  return result;
+}
+
+Result resultFromJson(const std::string& text) {
+  return resultFromJsonValue(Parser(text).parse());
+}
+
+StitchJob stitchJobFromJson(const std::string& text) {
+  const Json parsed = Parser(text).parse();
+  const auto& object = parsed.object();
+  StitchJob job;
+
+  if (const auto options = object.find("options"); options != object.end()) {
+    const auto& options_object = options->second.object();
+    if (const auto found = options_object.find("validate_domain_bounds");
+        found != options_object.end()) {
+      job.options.validate_domain_bounds = jsonBool(found->second);
+    }
+    if (const auto found = options_object.find("verify_piece_digests");
+        found != options_object.end()) {
+      job.options.verify_piece_digests = jsonBool(found->second);
+    }
+  }
+
+  if (const auto original = object.find("original_request");
+      original != object.end() &&
+      !std::holds_alternative<std::nullptr_t>(original->second.value)) {
+    job.original_request = parseRequestObject(original->second);
+  }
+
+  for (const Json& piece_value : required(object, "pieces").array()) {
+    const auto& piece_object = piece_value.object();
+    PieceSpec piece;
+    piece.id = required(piece_object, "id").string();
+    const auto& domain = required(piece_object, "domain").object();
+    const auto& minimum = required(domain, "min").array();
+    const auto& maximum = required(domain, "max").array();
+    if (minimum.size() != 2 || maximum.size() != 2) {
+      throw std::invalid_argument("piece domain must contain min and max "
+                                  "points with x and y");
+    }
+    piece.domain.min = {minimum[0].integer(), minimum[1].integer()};
+    piece.domain.max = {maximum[0].integer(), maximum[1].integer()};
+    piece.request = parseRequestObject(required(piece_object, "request"));
+    if (const auto result = piece_object.find("result");
+        result != piece_object.end() &&
+        !std::holds_alternative<std::nullptr_t>(result->second.value)) {
+      piece.result = resultFromJsonValue(result->second);
+    }
+    job.pieces.push_back(std::move(piece));
+  }
+
+  for (const Json& seam_value : required(object, "seams").array()) {
+    const auto& seam_object = seam_value.object();
+    SeamSpec seam;
+    seam.id = required(seam_object, "id").string();
+    const auto& pieces = required(seam_object, "pieces").array();
+    if (pieces.size() != 2) {
+      throw std::invalid_argument("seam '" + seam.id +
+                                  "' must reference exactly two pieces");
+    }
+    seam.piece_a = pieces[0].string();
+    seam.piece_b = pieces[1].string();
+    const auto& a = required(seam_object, "a").array();
+    const auto& b = required(seam_object, "b").array();
+    if (a.size() != 2 || b.size() != 2) {
+      throw std::invalid_argument("seam '" + seam.id + "' endpoints must be "
+                                                      "[x,y] pairs");
+    }
+    seam.a = {a[0].integer(), a[1].integer()};
+    seam.b = {b[0].integer(), b[1].integer()};
+    job.seams.push_back(std::move(seam));
+  }
+
+  return job;
+}
+
+std::string intPointJson(const IntPoint& point) {
+  return "[" + std::to_string(point.x) + "," + std::to_string(point.y) + "]";
+}
+
+std::string rationalExactJson(const Rational& value) {
+  std::ostringstream out;
+  out << "\"" << value.numerator() << "\"";
+  if (!value.isInteger()) out << ",\"" << value.denominator() << "\"";
+  else out << ",\"1\"";
+  return "[" + out.str() + "]";
+}
+
+const char* seamActionName(SeamIntervalAction action) {
+  switch (action) {
+    case SeamIntervalAction::Canceled:
+      return "canceled";
+    case SeamIntervalAction::KeepA:
+      return "keep_a";
+    case SeamIntervalAction::KeepB:
+      return "keep_b";
+    case SeamIntervalAction::Absent:
+      return "absent";
+  }
+  return "absent";
+}
+
+std::string stitchJobToJson(const StitchJob& job, bool pretty) {
+  std::ostringstream out;
+  out << "{" << newline(pretty)
+      << indent(pretty, 1) << "\"version\"" << separator(pretty) << "3,"
+      << newline(pretty)
+      << indent(pretty, 1) << "\"options\"" << separator(pretty) << "{"
+      << "\"validate_domain_bounds\":"
+      << (job.options.validate_domain_bounds ? "true" : "false") << ","
+      << "\"verify_piece_digests\":"
+      << (job.options.verify_piece_digests ? "true" : "false") << "},"
+      << newline(pretty)
+      << indent(pretty, 1) << "\"original_request\"" << separator(pretty);
+  if (job.original_request.has_value()) {
+    out << requestToJson(*job.original_request, false);
+  } else {
+    out << "null";
+  }
+  out << "," << newline(pretty) << indent(pretty, 1) << "\"pieces\""
+      << separator(pretty) << "[";
+  for (std::size_t i = 0; i < job.pieces.size(); ++i) {
+    const PieceSpec& piece = job.pieces[i];
+    out << (i == 0 ? newline(pretty) : "," + newline(pretty))
+        << indent(pretty, 2) << "{" << newline(pretty)
+        << indent(pretty, 3) << "\"id\"" << separator(pretty) << "\""
+        << escape(piece.id) << "\"," << newline(pretty)
+        << indent(pretty, 3) << "\"domain\"" << separator(pretty) << "{"
+        << "\"min\":" << intPointJson(piece.domain.min)
+        << ",\"max\":" << intPointJson(piece.domain.max) << "},"
+        << newline(pretty)
+        << indent(pretty, 3) << "\"request\"" << separator(pretty)
+        << requestToJson(piece.request, false) << "," << newline(pretty)
+        << indent(pretty, 3) << "\"result\"" << separator(pretty);
+    if (piece.result.has_value()) {
+      out << resultToJson(*piece.result, false);
+    } else {
+      out << "null";
+    }
+    out << newline(pretty) << indent(pretty, 2) << "}";
+  }
+  out << newline(pretty) << indent(pretty, 1) << "]," << newline(pretty)
+      << indent(pretty, 1) << "\"seams\"" << separator(pretty) << "[";
+  for (std::size_t i = 0; i < job.seams.size(); ++i) {
+    const SeamSpec& seam = job.seams[i];
+    out << (i == 0 ? newline(pretty) : "," + newline(pretty))
+        << indent(pretty, 2) << "{" << newline(pretty)
+        << indent(pretty, 3) << "\"id\"" << separator(pretty) << "\""
+        << escape(seam.id) << "\"," << newline(pretty)
+        << indent(pretty, 3) << "\"pieces\"" << separator(pretty)
+        << "[\"" << escape(seam.piece_a) << "\",\"" << escape(seam.piece_b)
+        << "\"]," << newline(pretty)
+        << indent(pretty, 3) << "\"a\"" << separator(pretty)
+        << intPointJson(seam.a) << "," << newline(pretty)
+        << indent(pretty, 3) << "\"b\"" << separator(pretty)
+        << intPointJson(seam.b) << newline(pretty)
+        << indent(pretty, 2) << "}";
+  }
+  out << newline(pretty) << indent(pretty, 1) << "]" << newline(pretty)
+      << "}";
+  return out.str();
+}
+
+std::string stitchReportToJson(const StitchReport& report, bool pretty) {
+  std::ostringstream out;
+  out << "{" << newline(pretty)
+      << indent(pretty, 1) << "\"version\"" << separator(pretty) << "3,"
+      << newline(pretty)
+      << indent(pretty, 1) << "\"ok\"" << separator(pretty) << "true,"
+      << newline(pretty)
+      << indent(pretty, 1) << "\"piece_count\"" << separator(pretty)
+      << report.piece_count << "," << newline(pretty)
+      << indent(pretty, 1) << "\"seam_count\"" << separator(pretty)
+      << report.seam_count << "," << newline(pretty)
+      << indent(pretty, 1) << "\"warnings\"" << separator(pretty) << "[";
+  for (std::size_t i = 0; i < report.warnings.size(); ++i) {
+    if (i != 0) out << ",";
+    out << "\"" << escape(report.warnings[i]) << "\"";
+  }
+  out << "]," << newline(pretty)
+      << indent(pretty, 1) << "\"equivalence\"" << separator(pretty) << "{"
+      << "\"checked\":" << (report.equivalence.checked ? "true" : "false")
+      << ",\"area_match\":"
+      << (report.equivalence.area_match ? "true" : "false")
+      << ",\"digest_match\":"
+      << (report.equivalence.digest_match ? "true" : "false")
+      << ",\"rings_match\":"
+      << (report.equivalence.rings_match ? "true" : "false")
+      << ",\"stitched_double_area\":"
+      << "\"" << report.equivalence.stitched_double_area.str() << "\","
+      << "\"one_shot_double_area\":"
+      << "\"" << report.equivalence.one_shot_double_area.str() << "\"}"
+      << "," << newline(pretty)
+      << indent(pretty, 1) << "\"verification\"" << separator(pretty);
+  if (report.verification.has_value()) {
+    out << verificationToJson(*report.verification, false);
+  } else {
+    out << "null";
+  }
+  out << "," << newline(pretty)
+      << indent(pretty, 1) << "\"seams\"" << separator(pretty) << "[";
+  for (std::size_t si = 0; si < report.seams.size(); ++si) {
+    const SeamReport& seam = report.seams[si];
+    out << (si == 0 ? newline(pretty) : "," + newline(pretty))
+        << indent(pretty, 2) << "{" << newline(pretty)
+        << indent(pretty, 3) << "\"id\"" << separator(pretty) << "\""
+        << escape(seam.id) << "\"," << newline(pretty)
+        << indent(pretty, 3) << "\"piece_a\"" << separator(pretty) << "\""
+        << escape(seam.piece_a) << "\"," << newline(pretty)
+        << indent(pretty, 3) << "\"piece_b\"" << separator(pretty) << "\""
+        << escape(seam.piece_b) << "\"," << newline(pretty)
+        << indent(pretty, 3) << "\"canceled_intervals\"" << separator(pretty)
+        << seam.canceled_intervals << "," << newline(pretty)
+        << indent(pretty, 3) << "\"retained_intervals\"" << separator(pretty)
+        << seam.retained_intervals << "," << newline(pretty)
+        << indent(pretty, 3) << "\"intervals\"" << separator(pretty) << "[";
+    for (std::size_t ii = 0; ii < seam.intervals.size(); ++ii) {
+      const SeamIntervalReport& interval = seam.intervals[ii];
+      if (ii != 0) out << ",";
+      out << newline(pretty) << indent(pretty, 4) << "{"
+          << "\"lo\":[" << rationalExactJson(interval.lo.x) << ","
+          << rationalExactJson(interval.lo.y) << "],"
+          << "\"hi\":[" << rationalExactJson(interval.hi.x) << ","
+          << rationalExactJson(interval.hi.y) << "]"
+          << ",\"action\":\"" << seamActionName(interval.action) << "\""
+          << ",\"coverage_a\":" << (interval.coverage_a ? "true" : "false")
+          << ",\"coverage_b\":" << (interval.coverage_b ? "true" : "false")
+          << "}";
+    }
+    if (!seam.intervals.empty()) out << newline(pretty)
+                                     << indent(pretty, 3);
+    out << "]" << newline(pretty) << indent(pretty, 2) << "}";
+  }
+  out << newline(pretty) << indent(pretty, 1) << "]," << newline(pretty)
+      << indent(pretty, 1) << "\"result\"" << separator(pretty)
+      << resultToJson(report.result, false) << newline(pretty) << "}";
   return out.str();
 }
 

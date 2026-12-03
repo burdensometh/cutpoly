@@ -8,6 +8,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(CUTPOLY_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_library(cutpoly_lib
   src/geometry/rational.cpp
   src/geometry/predicates.cpp
@@ -15,6 +20,8 @@ add_library(cutpoly_lib
   src/classify/fill.cpp
   src/topology/overlay.cpp
   src/normalize/normalize.cpp
+  src/stitch/stitch.cpp
+  src/stitch/split.cpp
   src/verify/verifier.cpp
   src/verify/grid_oracle.cpp
   src/protocol/json.cpp
@@ -23,11 +30,6 @@ add_library(cutpoly_lib
 )
 target_include_directories(cutpoly_lib PUBLIC include PRIVATE src)
 target_compile_options(cutpoly_lib PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-
-if(CUTPOLY_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(cutpoly_lib PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(cutpoly_lib PRIVATE -fsanitize=address,undefined)
-endif()
 
 add_executable(cutpoly src/cli/main.cpp)
 target_link_libraries(cutpoly PRIVATE cutpoly_lib)
@@ -38,6 +40,9 @@ if(CUTPOLY_BUILD_TESTS)
   target_link_libraries(cutpoly_tests PRIVATE cutpoly_lib)
   target_include_directories(cutpoly_tests PRIVATE src)
   add_test(NAME cutpoly_native COMMAND cutpoly_tests)
+  add_test(NAME cutpoly_stitch_cli
+    COMMAND bash "${CMAKE_SOURCE_DIR}/tests/stitch_cli_smoke.sh"
+            "$<TARGET_FILE:cutpoly>" "${CMAKE_SOURCE_DIR}")
 endif()
 
 install(TARGETS cutpoly cutpoly_lib)

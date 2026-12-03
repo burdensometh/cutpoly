@@ -13,7 +13,9 @@ void maybeInterrupt(const char* phase) {
   }
 }
 
-std::string canonicalPayload(const Result& result) {
+}  // namespace
+
+std::string canonicalResultPayload(const Result& result) {
   std::string payload = toString(result.operation) + "|" +
                         toString(result.subject_fill) + "|" +
                         toString(result.clip_fill);
@@ -24,8 +26,6 @@ std::string canonicalPayload(const Result& result) {
   }
   return payload;
 }
-
-}  // namespace
 
 Result Engine::overlay(const Request& request) const {
   Result result;
@@ -54,7 +54,7 @@ Result Engine::overlay(const Request& request) const {
   result.rings = internal::normalize(std::move(raw_rings));
   result.statistics.output_rings = result.rings.size();
   result.receipts.push_back("normalized");
-  result.digest = stableDigest(canonicalPayload(result));
+  result.digest = stableDigest(canonicalResultPayload(result));
   maybeInterrupt("normalized");
   return result;
 }

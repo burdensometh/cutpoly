@@ -55,6 +55,11 @@ int Rational::sign() const noexcept {
 }
 
 long double Rational::toLongDouble() const {
+  // Fast path for integer coordinates: direct conversion avoids building an
+  // 80-digit decimal from strings for every grid-sample edge evaluation.
+  if (denominator_ == 1) {
+    return numerator_.convert_to<long double>();
+  }
   using Decimal = boost::multiprecision::number<
       boost::multiprecision::cpp_dec_float<80>>;
   const Decimal n(numerator_.convert_to<std::string>());

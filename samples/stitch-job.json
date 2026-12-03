@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "options": {"validate_domain_bounds":true,"verify_piece_digests":false},
+  "original_request": {"version":2,"operation":"difference","subject":{"fill_rule":"non_zero","rings":[[[0,0],[12,0],[12,12],[0,12]]]},"clip":{"fill_rule":"even_odd","rings":[[[3,3],[9,3],[9,9],[3,9]]]}},
+  "pieces": [
+    {
+      "id": "left",
+      "domain": {"min":[0,0],"max":[6,12]},
+      "request": {"version":2,"operation":"difference","subject":{"fill_rule":"non_zero","rings":[[[0,0],[6,0],[6,12],[0,12]]]},"clip":{"fill_rule":"even_odd","rings":[[[3,3],[6,3],[6,9],[3,9]]]}},
+      "result": null
+    },
+    {
+      "id": "right",
+      "domain": {"min":[6,0],"max":[12,12]},
+      "request": {"version":2,"operation":"difference","subject":{"fill_rule":"non_zero","rings":[[[6,12],[6,0],[12,0],[12,12]]]},"clip":{"fill_rule":"even_odd","rings":[[[6,9],[6,3],[9,3],[9,9]]]}},
+      "result": null
+    }
+  ],
+  "seams": [
+    {
+      "id": "manual-seam",
+      "pieces": ["left","right"],
+      "a": [6,0],
+      "b": [6,12]
+    }
+  ]
+}

@@ -57,6 +57,8 @@ void usage() {
             << "  cutpoly validate <request.json> [grid-resolution]\n"
             << "  cutpoly inspect <request.json> --point <x> <y>\n"
             << "  cutpoly convert <legacy-v1.cut> <request-v2.json>\n"
+            << "  cutpoly split <request.json> <axis:x|y> <cut> [stitch-job.json]\n"
+            << "  cutpoly stitch <stitch-job.json>\n"
             << "  cutpoly benchmark <size>\n";
 }
 
@@ -73,6 +75,37 @@ int main(int argc, char** argv) {
     if (command == "overlay" && argc == 3) {
       const auto request = cutpoly::requestFromJson(readFile(argv[2]));
       std::cout << cutpoly::resultToJson(engine.overlay(request), true) << "\n";
+      return 0;
+    }
+    if ((command == "stitch" || command == "merge-pieces") && argc == 3) {
+      const auto job = cutpoly::stitchJobFromJson(readFile(argv[2]));
+      const auto report = cutpoly::stitchPieces(job);
+      std::cout << cutpoly::stitchReportToJson(report, true) << "\n";
+      if (report.equivalence.checked &&
+          (!report.equivalence.area_match ||
+           !report.equivalence.digest_match ||
+           (report.verification.has_value() && !report.verification->ok))) {
+        return 3;
+      }
+      return 0;
+    }
+    if (command == "split" && (argc == 5 || argc == 6)) {
+      const auto request = cutpoly::requestFromJson(readFile(argv[2]));
+      const std::string axis = argv[3];
+      if (axis != "x" && axis != "y") {
+        throw std::invalid_argument("split axis must be x or y");
+      }
+      const std::int64_t cut = static_cast<std::int64_t>(std::stoll(argv[4]));
+      const auto split = cutpoly::splitRequestAxis(request, axis[0], cut);
+      const auto job = cutpoly::stitchJobFromSplit(split);
+      const std::string json = cutpoly::stitchJobToJson(job, true);
+      if (argc == 6) {
+        writeFile(argv[5], json);
+        std::cout << "{\"written\":\"" << argv[5] << "\",\"seam\":\""
+                  << split.seam.id << "\"}\n";
+      } else {
+        std::cout << json << "\n";
+      }
       return 0;
     }
     if (command == "validate" && (argc == 3 || argc == 4)) {
